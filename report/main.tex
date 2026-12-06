@@ -1,0 +1,87 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[a4paper, margin=0.7in]{geometry}
+\usepackage{xeCJK}
+\usepackage{fontspec}
+\usepackage{titling}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb}
+\usepackage{wrapfig,graphicx,float}
+\usepackage{subcaption}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit}
+\emergencystretch=2em
+
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip = 0pt plus 1pt
+% Windows fonts (MiKTeX); metric-compatible fallbacks when they are not installed
+\IfFontExistsTF{Times New Roman}{\setmainfont[Mapping=tex-text]{Times New Roman}}{\setmainfont[Mapping=tex-text]{Liberation Serif}}
+\IfFontExistsTF{Arial}{\setsansfont[Mapping=tex-text]{Arial}}{\setsansfont[Mapping=tex-text]{Liberation Sans}}
+\IfFontExistsTF{Courier New}{\setmonofont{Courier New}}{\setmonofont{Liberation Mono}}
+\IfFontExistsTF{DFKai-SB}{\setCJKmainfont{DFKai-SB}}{\setCJKmainfont{Noto Serif CJK TC}}
+\IfFontExistsTF{MingLiU}{\setCJKmonofont{MingLiU}}{\setCJKmonofont{Noto Sans Mono CJK TC}}
+
+\graphicspath{{fig/}}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.96,0.96,0.96}
+
+\lstdefinestyle{pystyle}{
+    language=Python,
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{blue},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    numbers=left,
+    numbersep=5pt,
+    frame=single
+}
+\lstset{style=pystyle}
+
+\tikzset{
+  blk/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.0cm, inner sep=3pt, fill=backcolour},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  lab/.style={font=\scriptsize}
+}
+
+\setlist[itemize]{itemsep=2pt, topsep=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+
+% ---- team info: fill in the placeholders ----
+\newcommand{\teamno}{Team XX}  % team number from eeclass
+\newcommand{\projtitle}{67 Meter}
+\newcommand{\projsub}{Real-Time Audio-Visual ``Six Seven'' Detector}
+
+\begin{document}
+\sloppy
+
+\noindent
+\textbf{EE3662  Digital Signal Processing Lab} \hfill Fall 2026
+\noindent
+\begin{minipage}[t]{0.65\textwidth}
+  \textbf{Final Project Proposal: \projtitle}\\[2pt]
+  \projsub\\[2pt]
+  \teamno
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.3\textwidth}
+  \raggedleft
+  113061234 曹嵎榿\\
+  1130XXXXX 組員二\\        % teammate 2: student ID + name
+\end{minipage}
+\vspace{0.8em}
+\hrule height 1pt
+\vspace{1em}
+
+% ---- proposal body goes here ----
+
+\end{document}
