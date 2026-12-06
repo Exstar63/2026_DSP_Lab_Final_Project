@@ -11,6 +11,8 @@
 \usepackage{hyperref}
 \usepackage{xcolor}
 \usepackage{booktabs}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 \usepackage{cite}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit}
@@ -83,5 +85,167 @@
 \vspace{1em}
 
 % ---- proposal body goes here ----
+
+\section{Summary}
+67 Meter is a real-time audio-visual detector that scores how well a user performs the ``6-7'' meme: both palms facing up, moving up and down in opposite directions, while shouting ``six, seven''. A webcam and a microphone are the only inputs. Both streams are turned into 1-D time signals and analyzed with filtering, FFT, cross-correlation, MFCC and DTW.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Item & Detail \\
+\midrule
+Inputs   & Laptop webcam (30 fps), microphone (16 kHz) \\
+Platform & Python 3.8, OpenCV, NumPy/SciPy \\
+Output   & Live video with a 67 score, combo counter and visual/audio effects \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Motivation and Main Idea}
+The ``6-7'' gesture is a good DSP target because it is a periodic, two-channel motion paired with a short spoken phrase. A correct 67 has three measurable properties:
+\begin{enumerate}[itemsep=2pt, topsep=4pt]
+  \item \textbf{Anti-phase motion}: the left and right hand heights oscillate about $180^\circ$ apart, at roughly 1.5--4~Hz.
+  \item \textbf{Speech match}: the audio contains the phrase ``six seven''.
+  \item \textbf{Audio-visual sync}: the words happen while the hands are moving, ideally with ``six'' and ``seven'' lining up with alternate hand peaks.
+\end{enumerate}
+The main idea is to check all three with signal processing rather than an end-to-end classifier, so each score has a clear physical meaning (frequency, correlation coefficient, DTW distance, time offset).
+
+\section{System Overview}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.6cm and 0.6cm]
+  % video path
+  \node[blk, text width=2.6cm] (cam) {\textbf{Webcam}\\30 fps video};
+  \node[blk, text width=2.6cm, right=of cam] (lm) {\textbf{Hand landmarks}\\wrist heights $y_L, y_R$};
+  \node[blk, text width=2.6cm, right=of lm] (mot) {\textbf{Motion analysis}\\filter, FFT, xcorr};
+  % audio path
+  \node[blk, text width=2.6cm, below=1.0cm of cam] (mic) {\textbf{Microphone}\\16 kHz audio};
+  \node[blk, text width=2.6cm, right=of mic] (seg) {\textbf{Speech segments}\\energy + ZCR};
+  \node[blk, text width=2.6cm, right=of seg] (mat) {\textbf{Phrase matching}\\MFCC + DTW};
+  % fusion and output
+  \coordinate (mid) at ($(mot.east)!0.5!(mat.east)$);
+  \node[blk, text width=2.8cm, minimum height=2.6cm, right=0.8cm of mid] (fus) {\textbf{Fusion}\\[2pt]gesture check passes\\DTW hit\\onsets within 0.5 s};
+  \node[blk, text width=2.2cm, right=0.6cm of fus, fill=blue!10] (out) {\textbf{67 score}\\+ effects};
+  % arrows
+  \draw[arr] (cam) -- (lm);
+  \draw[arr] (lm) -- (mot);
+  \draw[arr] (mic) -- (seg);
+  \draw[arr] (seg) -- (mat);
+  \draw[arr] (mot.east) -- (mot.east -| fus.west);
+  \draw[arr] (mat.east) -- (mat.east -| fus.west);
+  \draw[arr] (fus) -- (out);
+  % labels
+  \node[lab, above=1pt of cam.north west, anchor=south west] {Video};
+  \node[lab, above=1pt of mic.north west, anchor=south west] {Audio};
+\end{tikzpicture}
+\caption{System overview: video and audio are analyzed separately, then fused into one 67 score.}
+\end{figure}
+The video path turns hand positions into two motion signals; the audio path finds the spoken phrase and its word onsets. A 67 counts only when the fusion stage sees all three checks pass at the same time.
+
+\section{Methods}
+\subsection{Video: Hand Tracking}
+\begin{itemize}
+  \item \textbf{Main approach}: MediaPipe Hands gives 21 landmarks per hand. We use the wrist height of each hand as the motion signal, and the wrist / index-base / pinky-base points to check that the palm faces up.
+  \item \textbf{Baseline for comparison}: skin segmentation in YCrCb, morphological open/close, connected components, and the centroid of the two largest regions.
+\end{itemize}
+
+\subsection{Motion Signal Processing}
+The input is two sequences $y_L[n]$, $y_R[n]$ sampled at 30~Hz. We analyze a 2~s sliding window (60 samples) that updates every 0.25~s.
+\begin{enumerate}[itemsep=2pt, topsep=4pt]
+  \item \textbf{Detrend}: a high-pass filter removes slow drift from body sway and hands slowly dropping.
+  \item \textbf{Band-pass, 1.5--4~Hz}: keeps the waving motion and suppresses landmark jitter.
+  \item \textbf{Frequency}: short-time FFT or autocorrelation gives the waving rate.
+  \item \textbf{Phase}: the normalized cross-correlation between $y_L$ and $y_R$. A value near $-1$ means anti-phase (a valid 67); near $+1$ means both hands move together; near 0 means random motion. The starting pass condition is a coefficient below $-0.6$, tuned later on recorded data.
+  \item \textbf{Amplitude and regularity}: RMS of the filtered signal (normalized by shoulder width), and the sharpness of the spectral peak.
+\end{enumerate}
+
+\subsection{Speech: Detecting ``Six Seven''}
+\begin{enumerate}[itemsep=2pt, topsep=4pt]
+  \item \textbf{Template}: the user records 3--5 takes of ``six seven''; we store 13 MFCCs per frame for each take.
+  \item \textbf{Segmentation}: with 25~ms frames and a 10~ms hop, short-time energy and zero-crossing rate (ZCR) mark speech segments.
+  \item \textbf{Matching}: each segment's MFCC sequence is compared to the templates with DTW. A distance below a threshold counts as a hit.
+  \item \textbf{Word timing}: both words start with /s/, which has strong 4--8~kHz energy and high ZCR. Spectral-centroid peaks give the onset time of ``six'' and of ``seven''.
+\end{enumerate}
+
+\subsection{Fusion}
+A 67 is detected only when all three hold within a short window (about $\pm 0.5$~s): the gesture passes the phase, frequency and amplitude checks; DTW reports a hit; and the speech onsets fall inside the motion segment. Waving without speaking, or speaking without waving, scores nothing.
+
+\section{Connection to the Labs}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}L{0.3\textwidth}L{0.66\textwidth}@{}}
+\toprule
+Lab & Use in this project \\
+\midrule
+Lab 1: sampling & Choosing the 30~Hz motion and 16~kHz audio rates; the waving frequency must stay well below 15~Hz \\
+Lab 3: ECG filtering & Baseline-wander removal becomes motion detrending; band-pass design for the hand signals \\
+Lab 5--6: image operations and filtering & Mirroring and coordinate mapping of the camera frame; skin-segmentation baseline; warping effect on a hit \\
+Lab 8: seam carving & Optional face-squeeze effect \\
+Lab 9: MFCC & Feature extraction for phrase matching \\
+Lab 10: MFCC inversion & Optional robot-voice playback with Griffin-Lim \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Scoring}
+Each detected 67 receives a score from the features below. Weights will be tuned during testing.
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}L{0.2\textwidth}L{0.45\textwidth}L{0.29\textwidth}@{}}
+\toprule
+Score item & How it is computed & Tool \\
+\midrule
+Anti-phase purity & How close $\mathrm{corr}(y_L, y_R)$ is to $-1$ & Cross-correlation \\
+Speed & Dominant waving frequency (Hz, shown as BPM) & FFT / autocorrelation \\
+Amplitude & RMS of the filtered motion, normalized by shoulder width & RMS \\
+Rhythm stability & Spectral peak sharpness or period variance & Spectrum analysis \\
+Pronunciation & Inverse of the DTW distance & MFCC + DTW \\
+Energy & Loudness (dB) and pitch range & Short-time energy, autocorrelation pitch \\
+Sync bonus & Time offset between each word onset and the matching hand peak & Onset + peak detection \\
+Combo & Multiplier for consecutive successful 67s & State machine \\
+\bottomrule
+\end{tabular}
+\end{table}
+\textbf{Stretch features} (only if the core is done early): a beat mode that checks the waving against a fixed BPM, a two-player mode, and effects reused from earlier labs (image warping on a hit, seam-carving the face, playing back the user's voice rebuilt from MFCC with Griffin-Lim).
+
+\section{Evaluation Plan}
+We will record a small test set and report detection accuracy plus the effect of key parameters.
+\begin{itemize}
+  \item \textbf{Accuracy}: correct 67s versus distractors. Motion distractors: both hands moving together, one hand only. Speech distractors: ``sixty'', ``seventy'', ``seven six'', background talking. We report precision, recall and a confusion matrix.
+  \item \textbf{DTW threshold}: sweep the threshold and plot an ROC curve to choose the operating point.
+  \item \textbf{Band-pass cutoffs}: how the cutoff frequencies affect the phase check.
+  \item \textbf{Conditions}: lighting, background and distance from the camera.
+  \item \textbf{Hand tracking}: skin segmentation versus MediaPipe, in accuracy and run time.
+  \item \textbf{Latency}: time from finishing the gesture to the score appearing.
+\end{itemize}
+
+\section{Difficulties and Countermeasures}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}L{0.38\textwidth}L{0.55\textwidth}@{}}
+\toprule
+Difficulty & Countermeasure \\
+\midrule
+Noisy demo room causes false or missed speech hits & Record templates on site before the demo; use a headset mic if needed; band-pass the audio to the speech range \\
+``Sixty'' or ``seventy'' matches the template & Add these words as negative examples when tuning the DTW threshold \\
+Landmark jitter when hands move fast & Band-pass filtering, plus requiring the gesture to hold for at least one full window \\
+Hands leave the frame or tracking is lost & Reset the window and keep the combo paused until both hands are tracked again \\
+Audio and video clocks drift apart & Timestamp every frame and audio block with the same system clock \\
+Real-time processing too slow & Lower camera resolution for tracking; run audio and video in separate threads \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Demo and Expected Results}
+At the demo, a user stands in front of the laptop and performs the 67. The screen shows the mirrored camera view, live plots of $y_L$ and $y_R$, the current waving frequency and correlation, and the score with its combo counter. We will also show failure cases on purpose: both hands moving together, and saying ``six seven'' without moving, to show that neither scores. The report will include the accuracy results and parameter studies from the evaluation plan.
+
+\section{Originality}
+This is an original project, started for this course. All of the signal-processing pipeline (motion filtering, phase and frequency analysis, MFCC + DTW matching, fusion and scoring) will be written by our team during the course. Our own MFCC code from the lab assignments will be reused and extended. Third-party libraries: OpenCV for camera I/O, NumPy/SciPy for basic math, and MediaPipe Hands for hand landmarks (pending TA approval; a skin-segmentation baseline is written by us).
+
+\section{Questions for the TA}
+\begin{itemize}
+  \item Is using a pre-trained hand-landmark model (MediaPipe) acceptable if the DSP work is in the processing that follows it?
+\end{itemize}
 
 \end{document}
