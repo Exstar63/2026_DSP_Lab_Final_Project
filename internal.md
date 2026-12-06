@@ -1,0 +1,1 @@
+# internal planning and structure discussing file v0-2026_12_06
