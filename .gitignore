@@ -14,4 +14,8 @@ data/sessions/
 data/test/
 *.mp4
 *.wav
+data/speech_commands/
+*.mp3
+*.m4a
+data/raw/
 data/app_logs/

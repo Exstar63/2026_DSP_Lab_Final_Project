@@ -4,9 +4,11 @@ Usage (from final/):
     uv run tools/record_templates.py --speaker nicky                 # 5 x six_seven + 2 x each negative
     uv run tools/record_templates.py --speaker yuqi --takes 5 --neg-takes 3
     uv run tools/record_templates.py --speaker nicky --labels six_seven --takes 3   # only add more positives
+    uv run tools/record_templates.py --speaker demo --noise-only --noise-s 30   # room noise only
     uv run tools/record_templates.py --list-devices
 
-Each take is RECORD_S seconds; the VAD trims it to the spoken part. Saved to
+The room noise recorded first is also saved to data/noise/ (extra training noise for
+tools/train_kws.py). Each take is RECORD_S seconds; the VAD trims it to the spoken part. Saved to
 data/templates/<speaker>/<label>_<nn>.wav (+ .json with the automatic onset guess;
 fix the onsets with tools/label_onsets.py). Existing files are never overwritten."""
 import argparse, glob, json, os, sys
@@ -66,6 +68,9 @@ def main():
     ap.add_argument("--labels", nargs="+", default=[C.POS_LABEL] + list(C.NEG_LABELS))
     ap.add_argument("--mic", default=None, help="mic index or name part (default: config.MIC_PREFER)")
     ap.add_argument("--list-devices", action="store_true")
+    ap.add_argument("--noise-s", type=float, default=3.0, help="room-noise recording length (s)")
+    ap.add_argument("--noise-only", action="store_true",
+                    help="only record room noise (e.g. 30 s in the demo room) to data/noise/")
     args = ap.parse_args()
     if args.list_devices:
         list_devices()
@@ -78,10 +83,17 @@ def main():
     os.makedirs(folder, exist_ok=True)
     print(f"mic: {mic_name}\nsaving to {folder}")
 
-    input("\nFirst 1.5 s of room noise: stay QUIET, press Enter...")
-    noise = record(1.5, mic)
+    input(f"\nFirst {args.noise_s:.0f} s of room noise: stay QUIET, press Enter...")
+    noise = record(args.noise_s, mic)
     noise_db = 20 * np.log10(np.sqrt(np.mean(noise ** 2)) + 1e-9)
     print(f"  noise level {noise_db:.1f} dBFS")
+    nd = os.path.join(ROOT, "data", "noise")          # room noise -> KWS training noise
+    os.makedirs(nd, exist_ok=True)
+    sf.write(os.path.join(nd, f"room_{args.speaker}_{next_index(nd, 'room_' + args.speaker):02d}.wav"),
+             noise, C.AUDIO_FS, subtype="FLOAT")
+    if args.noise_only:
+        print(f"  saved room noise to {os.path.relpath(nd, ROOT)} (used by tools/train_kws.py)")
+        return
     if noise_db < -90:
         print("  WARNING: the mic gives silence -> wrong mic? use --list-devices / --mic")
 

@@ -176,6 +176,23 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
   ```
 - To do with the mic (B, Sat morning): `record_templates.py --speaker <name>` for both of us → `label_onsets.py` → `speech_eval.py` → copy the suggested threshold into `config.DTW_THRESHOLD` (placeholder 3.5) → `speech_live.py` check. Check the w300 tone comb in `plot_speech.png`; if it hurts, raise `MEL_FMIN` / add a notch
 
+### Speech v2 (12/18 21:30): word classifier trained on Speech Commands v0.02 (main), DTW kept as baseline
+- Why: DTW only knows our ~10 templates; Speech Commands has ~3.9k "six" and ~4.0k "seven" from >2k speakers. Our recordings only have "six seven" as one phrase, so the classifier spots the two words and a rule joins them: "six" window, then a "seven" window 0.15–1.2 s later (`config.KWS_GAP_S`) → hit. "seven six", "six" alone, "seven" alone do not pass
+- `tools/get_speech_commands.py`: streams the 2.3 GB archive, keeps all six/seven, 600 clips of each other word, `_background_noise_` → `data/speech_commands/` (~0.6 GB, git-ignored)
+- `tools/train_kws.py` → `models/kws.joblib` (commit it, so A does not need the dataset) + `results/kws_metrics.txt`, `results/kws_test.png`
+  - classes six / seven / other (33 other words × 200 + our sixty / seventy / seven six / ... recordings) / noise
+  - features: Lab 9 MFCC of 0.8 s around the word (78 × 13 = 1014), StandardScaler, MLP 256-128 (scikit-learn)
+  - noise augmentation (demo room is not quiet): 2 copies per clip, shift ±0.12 s, gain ±10 dB, 85 % with noise at SNR 0–20 dB from `_background_noise_` + our room noise `data/noise/*.wav`; 50 % with another word right before / after (live, six and seven share a window)
+  - our own "six seven" templates are cut at the labelled onsets into extra six / seven clips (×5)
+  - test: Speech Commands testing_list speakers (never trained on) at clean / 20 / 10 / 5 / 0 dB with held-out noise → accuracy-vs-SNR curve + confusion matrix (report experiment 2b); phrase hit rate on our own recordings (`--no-own` for an honest number)
+- `code/kws.py` `KWSRecognizer`: sliding 0.8 s windows every 0.1 s over segment ± 0.4 s context; onsets = first loud / hissy frame before the winning window centre. Same `SpeechEvent`; `dist` = 1 − min(p_six, p_seven)
+- `config.SPEECH_METHOD = "kws"` (falls back to DTW if the model file is missing); `speech_live.py --method dtw` / `speech_eval.py --session … --method dtw` for the comparison
+- Live worker now waits for the 0.4 s of audio after a segment before deciding → identical to offline, event ~0.25 s later than before
+- Tested here only on synthetic data (no dataset download possible in the cloud sandbox) → real numbers come from the laptop run
+- Friends' recordings (12/18 21:40): `tools/import_recordings.py` turns `data/raw/<speaker>_<label>.mp3` (or `data/raw/<speaker>/<label>.mp3`, m4a via ffmpeg) into `data/templates/<speaker>/<label>_<nn>.wav` + json: mono 16 kHz, peak −6 dBFS, split into takes with the VAD (1 s of a typical pause put in front for the floor; gaps < 0.35 s merged), auto onsets → check with `label_onsets.py`. `noise` files go to `data/noise/`. `--dry-run` first, `--replace` to re-import. Raw files are git-ignored
+- `train_kws.py --holdout <spk> ...`: those speakers are not trained on, the phrase test runs only on them → honest hit / false-hit rates for the report
+- VAD: hiss rule now needs floor + 6 dB (3 dB let hissy room noise through), floor ≥ −75 dB (phone apps gate silence to digital zero)
+
 ### Remaining
 
 | # | Item | Owner | Needed for | Notes |

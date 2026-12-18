@@ -1,9 +1,10 @@
-"""Live test of the speech side (Saturday MVP item): microphone -> VAD -> MFCC -> DTW,
-prints every speech segment with its distance and whether it counts as "six seven".
+"""Live test of the speech side (Saturday MVP item): microphone -> VAD -> MFCC -> KWS or DTW,
+prints every speech segment with its distance (kws: 1 - phrase score) and whether it counts as "six seven".
 
 Usage (from final/):
     uv run tools/speech_live.py                  # default mic (config.MIC_PREFER)
-    uv run tools/speech_live.py --mic "Microphone Array" --threshold 3.2
+    uv run tools/speech_live.py --method dtw --threshold 3.2   # template matching instead
+    uv run tools/speech_live.py --mic "Microphone Array"
 Stay quiet for the first second (noise floor). Ctrl+C to stop."""
 import argparse, os, sys, time
 
@@ -13,16 +14,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "code"))
 import config as C                                   # noqa: E402
 from audio_stream import AudioStream                 # noqa: E402
-from speech import Recognizer, SpeechWorker          # noqa: E402
+from speech import Recognizer, SpeechWorker, make_recognizer   # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mic", default=None)
-    ap.add_argument("--threshold", type=float, default=C.DTW_THRESHOLD)
+    ap.add_argument("--method", default=C.SPEECH_METHOD, choices=["kws", "dtw"])
+    ap.add_argument("--threshold", type=float, default=None,
+                    help="DTW distance threshold (dtw) or word posterior (kws)")
     args = ap.parse_args()
 
-    rec = Recognizer(threshold=args.threshold)
+    rec = make_recognizer(args.method)
+    if args.threshold is not None:
+        rec.threshold = args.threshold
+        if hasattr(rec, "word_th"):
+            rec.word_th = args.threshold
     if rec.n_pos == 0:
         sys.exit("no six_seven templates -> run tools/record_templates.py first")
     stream = AudioStream(args.mic).start()

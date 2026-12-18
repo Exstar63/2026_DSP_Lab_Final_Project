@@ -5,8 +5,13 @@ Templates live in data/templates/<speaker>/<label>_<nn>.wav (16 kHz mono, trimme
 with a .json next to each: {"label", "speaker", "t_six", "t_seven", "onsets"}.
 t_six / t_seven are seconds from the start of the wav (only for "six_seven").
 
+Two recognisers with the same recognize(x, t0, fs, seg) -> SpeechEvent:
+  Recognizer     DTW against our own templates
+  KWSRecognizer  word classifier trained on Speech Commands (code/kws.py)
+make_recognizer() picks one from config.SPEECH_METHOD.
+
 Live:    SpeechWorker(stream).start(); events = worker.get_events()
-Offline: detect_events(audio, fs, t_audio0, Recognizer())   (same VAD + recogniser)"""
+Offline: detect_events(audio, fs, t_audio0, make_recognizer())   (same VAD + recogniser)"""
 import glob
 import json
 import os
@@ -143,9 +148,14 @@ class Recognizer:
         return [(dtw(feat, t.feat, with_path=False)[0], t) for t in self.templates
                 if t.name != exclude]
 
-    def recognize(self, x, t0, fs=C.AUDIO_FS, exclude=None):
-        """x = segment samples, t0 = time of its first sample. Returns a SpeechEvent."""
+    def recognize(self, x, t0, fs=C.AUDIO_FS, seg=None, exclude=None):
+        """x = audio, t0 = time of its first sample, seg = (start, end) of the speech
+        segment inside x (default: all of x; the context around it is cut off here).
+        Returns a SpeechEvent."""
         x = np.asarray(x, float)
+        if seg is not None:
+            a, b = int(max(seg[0] - t0, 0) * fs), int(max(seg[1] - t0, 0) * fs)
+            x, t0 = x[a:b], t0 + a / fs
         feat = features(x, fs)
         hop = C.FRAME_HOP_S
         d = self.distances(feat, exclude)
@@ -173,12 +183,30 @@ class Recognizer:
                            level_db=float(level), pitch_st=pitch_range_st(x, fs))
 
 
+def make_recognizer(method=None):
+    """config.SPEECH_METHOD: "kws" (trained classifier) or "dtw" (templates).
+    kws falls back to dtw when models/kws.joblib does not exist yet."""
+    method = method or C.SPEECH_METHOD
+    if method == "kws":
+        try:
+            from kws import KWSRecognizer
+            return KWSRecognizer()
+        except FileNotFoundError as e:
+            print(f"WARNING: {e}; using DTW templates instead")
+    return Recognizer()
+
+
 def detect_events(audio, fs, t_audio0, recognizer):
     """Offline: same VAD + recogniser on a whole recording (e.g. a session's audio.wav).
     t_audio0 = time of the first sample on the session clock (meta.json)."""
     audio = np.asarray(audio, float)
-    return [recognizer.recognize(audio[s0:s1], t_audio0 + s0 / fs, fs)
-            for s0, s1 in segments(audio, fs)]
+    ctx = int(C.KWS_CONTEXT_S * fs)
+    out = []
+    for s0, s1 in segments(audio, fs):
+        c0, c1 = max(s0 - ctx, 0), min(s1 + ctx, len(audio))
+        out.append(recognizer.recognize(audio[c0:c1], t_audio0 + c0 / fs, fs,
+                                        seg=(t_audio0 + s0 / fs, t_audio0 + s1 / fs)))
+    return out
 
 
 # ---------------- live worker ----------------
@@ -190,7 +218,7 @@ class SpeechWorker(threading.Thread):
         super().__init__(daemon=True)
         self.stream = stream
         self.fs = stream.fs
-        self.rec = recognizer or Recognizer()
+        self.rec = recognizer or make_recognizer()
         self.vad = StreamingVAD(self.fs)
         self.events = queue.Queue()
         self.buf = np.zeros(0)          # recent audio
@@ -198,6 +226,7 @@ class SpeechWorker(threading.Thread):
         self.n = 0                      # samples seen
         self.keep = int(keep_s * self.fs)
         self.t_idx0 = []                # estimates of the time of sample 0
+        self.pending = []               # finished VAD segments waiting for their context
         self.running = True
         self.lock = threading.Lock()
 
@@ -206,8 +235,9 @@ class SpeechWorker(threading.Thread):
         return float(np.median(self.t_idx0)) + idx / self.fs
 
     def reload_templates(self):
-        """Key 't' in the app: re-read data/templates after re-recording on site."""
-        rec = Recognizer(threshold=self.rec.threshold, reject_neg=self.rec.reject_neg)
+        """Key 't' in the app: re-read data/templates (or the KWS model) after
+        re-recording on site."""
+        rec = make_recognizer()
         with self.lock:
             self.rec = rec
         return rec.n_pos
@@ -226,12 +256,19 @@ class SpeechWorker(threading.Thread):
                 cut = len(self.buf) - self.keep
                 self.buf = self.buf[cut:]
                 self.buf_start += cut
-            for s0, s1 in self.vad.push(x):
-                a, b = max(s0 - self.buf_start, 0), min(s1 - self.buf_start, len(self.buf))
+            ctx = int(C.KWS_CONTEXT_S * self.fs)
+            self.pending += self.vad.push(x)
+            # wait until the context after the segment has arrived (offline has it too,
+            # so live and offline give the same result); costs ~KWS_CONTEXT_S of delay
+            while self.pending and self.pending[0][1] + ctx <= self.n:
+                s0, s1 = self.pending.pop(0)
+                a = max(s0 - ctx - self.buf_start, 0)
+                b = min(s1 + ctx - self.buf_start, len(self.buf))
                 if b - a <= 0:
                     continue
                 with self.lock:
-                    ev = self.rec.recognize(self.buf[a:b], self.time_of(self.buf_start + a), self.fs)
+                    ev = self.rec.recognize(self.buf[a:b], self.time_of(self.buf_start + a),
+                                            self.fs, seg=(self.time_of(s0), self.time_of(s1)))
                 self.events.put(ev)
 
     def get_events(self):

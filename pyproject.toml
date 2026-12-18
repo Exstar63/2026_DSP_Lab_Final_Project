@@ -11,4 +11,5 @@ dependencies = [
     "sounddevice",
     "soundfile",
     "cv2-enumerate-cameras",  # find the webcam by name (w300) instead of by index
+    "scikit-learn",         # KWS classifier (MLP) trained on Speech Commands v0.02
 ]
