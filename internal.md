@@ -134,3 +134,50 @@ Mic (16 kHz)   ──► VAD 切段 ──► MFCC ──► DTW 比對 "six sev
 - [ ] 是否允許預訓練模型（MediaPipe、語音辨識）
 - [ ] Demo 形式：現場即時 or 錄好的影片
 - [ ] 計分機制與特效要選哪幾個
+
+
+---
+
+## 8. 給澤浩的待辦（12/18 22:40 更新，demo 12/21 一）
+
+> 現況：影像端、即時 app、遊戲模式（67/4、67/2、67 秒）都完成並在 Kyle 的筆電上實測過。
+> `models/kws.joblib` 已由 Kyle 訓練並 commit（Speech Commands v0.02，clean 91 %、0 dB 81 %，**沒有我們自己的聲音**）。
+> app 透過 `code/speech_plugin.py` 直接使用 `speech.make_recognizer()` + `SpeechWorker`，`speech.py` 不需要改介面。
+> **Code freeze：12/20（日）22:00**
+
+### A. pull 之後先做（環境）
+1. `uv sync`（Python 3.11、新增 cv2-enumerate-cameras）
+2. `git config core.autocrlf true`（不然 pull 後所有檔案都顯示被修改，其實只是換行）
+3. `uv run tools/record_session.py --list-devices` → 看自己的相機 / 麥克風編號
+   （config 預設找 Kyle 的 w300；你沒有 → 相機退回 index 0，麥克風退回 "Microphone Array" 或系統預設，可能是沒聲音的裝置）
+4. `uv run code/app.py --cam 0 --mic "<你的麥克風名字>"`
+   - 啟動要印出 `speech: KWSRecognizer` 和 `mode: speech + motion`
+   - 底部 footer 的 mic 條講話要會動；fps 紅色（< 12）→ `config.POSE_MODEL_COMPLEXITY = 0`
+   - 開頭 1 秒保持安靜（VAD 量噪音底）
+5. 只測語音：`uv run tools/speech_live.py`
+
+### B. 必修（影響 demo）
+1. **樣板 / 自己的錄音放進 repo**：`.gitignore` 的 `*.wav` 擋住了 `data/templates/`
+   → 在 `.gitignore` 加 `!data/templates/**/*.wav`（或 `git add -f data/templates`），commit 上來
+   - 兩個人都錄（最好用 w300 麥克風，demo 會用它）："six seven" × 5–10、負樣本 sixty / seventy / seven six / 單獨 six / seven / 隨便講話
+   - `tools/label_onsets.py` 標好 t_six / t_seven
+2. **用自己的聲音重新訓練 KWS**：`uv run tools/train_kws.py` → commit `models/kws.joblib` + `results/kws_*`
+   - 報告要誠實數字：`--holdout <某人>` 的結果也存一份
+3. **連續喊的切段問題**：一直喊 "six seven six seven…" 不停頓時，VAD 會把 ~1.5 句黏成一段（0.8–1.5 s）
+   → 一段只出一個 SpeechEvent → 漏句、手揮次數算太多（2.0–2.7，實際 ~1.7）
+   → 建議：KWS 在一段裡找到的**每一組 six → seven 各出一個 SpeechEvent**
+4. **"seven" 的 onset 太早**（TA 有特別提）：`kws.frame_onset` 找 seven 從 t6 + 0.15 s 開始找第一個大聲 / 嘶聲的 frame，
+   會落在 "six" 的 /ks/ 尾巴 → 影響 voice-hand sync 分數
+   → 用 DTW path 把樣板標好的 onset 映射過來（Recognizer 已經有），或要求 seven 前面要有能量下降
+5. **發音分數校正**：`config.SPEECH_DIST_RANGE = (完美, 門檻)` 目前是 `(None, None)` → 每個 hit 發音都給 100
+   - KWS 的 `dist = 1 − min(p_six, p_seven)`，門檻 0.6 → 建議 `(0.0, 0.4)`；如果 fallback 到 DTW，距離尺度不同要另外設
+
+### C. 報告用實驗（12/22–12/24）
+1. KWS 準確率 vs SNR + confusion matrix（已有 `results/kws_metrics.txt`、`kws_test.png`，用自己聲音重訓後再更新）
+2. DTW vs KWS：同一批錄音（`tools/speech_eval.py --session … --method dtw/kws`）hit / false-hit
+3. **TA 延伸 1：onset 對齊比較** — 手標 six / seven 時間 vs DTW path vs KWS frame_onset vs 頻譜質心 → 平均誤差（ms）
+4. speaker hold-out（`train_kws.py --holdout`）
+
+### D. 一起做
+- E1 測試集錄影（`tools/record_session.py --name <標籤>`，用 w300）：正確 67 × 10、雙手同步、單手、亂揮、只講不動、只動不講、講錯字
+- 週日彩排（吵雜環境）、5 分鐘影片
