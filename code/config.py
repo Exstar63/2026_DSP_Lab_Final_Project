@@ -48,8 +48,34 @@ BP_HIGH_HZ = 5.0         # band-pass upper cutoff (Hz)
 BP_ORDER = 2             # Butterworth order (per band edge)
 NFFT_MOTION = 512        # zero-padded FFT length -> 30/512 = 0.06 Hz bins
 CORR_PASS = -0.6         # corr(yL, yR) must be below this for a 67
-F0_RANGE_HZ = (1.5, 5.0) # valid waving frequency range
+F0_RANGE_HZ = (1.2, 5.0) # valid waving frequency range (natural pace 1.6-2.1 Hz in our takes)
 AMP_MIN = 0.15           # min RMS of filtered motion, in shoulder widths (tune)
+MOTION_HISTORY_S = 10.0  # live buffer length (s)
+
+# ---- fusion (speech + motion) ----
+FUSION_PAD_S = 0.5       # motion window = utterance +/- this (s), at least MOTION_WIN_S long
+MOTION_ONLY_HOLD_S = 1.0 # motion-only mode: gesture must pass this long before a 67 counts
+MOTION_ONLY_PERIOD_S = 2.0  # motion-only mode: at most one 67 per this many seconds
+HINT_AFTER_S = 3.0       # gesture ok this long without a speech hit -> "say six seven!"
+
+# ---- scoring (each part 0..100; total = weighted mean of the parts available) ----
+SCORE_WEIGHTS = dict(antiphase=0.20, waves=0.20, amplitude=0.15, rhythm=0.10,
+                     pronunciation=0.15, energy=0.05, sync=0.15)
+CORR_PERFECT = -0.95     # corr at which the anti-phase score reaches 100
+# waves per "six seven": hand periods counted from the instantaneous phase of yL - yR
+# over one speech cycle ("six" -> next "six"; our natural pace: 1.6-1.8 periods)
+WAVES_PASS = 1.5         # fewer waves than this per "six seven" -> no 67
+WAVES_POINTS = ((1.5, 40.0), (2.0, 70.0), (3.0, 100.0))  # (waves, score) breakpoints
+CYCLE_MAX_S = 2.0        # previous "six" further back than this -> no chain, use default
+CYCLE_DEFAULT_S = 1.0    # counting window for the first "six seven" of a chain (s)
+AMP_RANGE = (0.15, 0.7)  # RMS amplitude (shoulder widths) -> 0..100
+PERIOD_CV_RANGE = (0.03, 0.20)  # stroke-period variation (std/mean) -> 100..0 (our takes: 0.03-0.09)
+# (spectral peak/mean saturates at ~7.5 for a pure sine in a 2-3 s window, so it is not used)
+SPEECH_DIST_RANGE = (None, None)  # (perfect, threshold) DTW distances -> 100..0; set by speech part
+LEVEL_RANGE_DB = (-40.0, -10.0)   # utterance level -> 0..100
+COMBO_GAP_S = 4.0        # next 67 within this time keeps the combo
+COMBO_STEP = 0.25        # multiplier = 1 + COMBO_STEP * (combo - 1), capped
+COMBO_MAX_MULT = 3.0
 
 # ---- speech: features (MFCC, ported from Lab 9) ----
 FRAME_LEN_S = 0.025      # 25 ms frame (400 samples at 16 kHz)

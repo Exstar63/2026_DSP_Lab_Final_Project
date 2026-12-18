@@ -1,6 +1,6 @@
 # 67 Meter — Build Plan (v1, 2026-12-18)
 
-Team 08: 曹嵎榿 (A), 莊澤浩 (B). **Current status + remaining work: §10.** Proposal: `report/main.tex`. TA feedback: `group08.pdf`.
+Team 08: 曹嵎榿 (A), 莊澤浩 (B). **Current status + remaining work: §10** (video side + app done 12/18; speech plug-in contract in §10). Proposal: `report/main.tex`. TA feedback: `group08.pdf`.
 
 ## 0. Deadlines
 
@@ -204,11 +204,11 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 | S5 | `dtw.py`: DTW with Sakoe-Chiba band, path-length-normalised distance, returns path | B | demo | min over templates of both speakers |
 | S6 | `speech.py`: streaming worker → `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` on the perf_counter clock; onsets mapped through the DTW path | B | demo | audio time = `t_audio0` logic in `record_session.py` |
 | S7 | DTW threshold from recordings (hits vs negatives) | B | demo | ROC later for report |
-| M1 | `MotionBuffer` (live ring buffer of TrackObs) → every 0.25 s `MotionFeatures(t_center, corr, f0, amp, peaksL, peaksR, ok)` | A | demo | functions exist in `motion.py` |
-| M2 | `app.py`: camera + Pose loop, audio stream + speech thread, motion every 0.25 s | A | demo | |
-| M3 | `ui.py`: mirrored view + skeleton, live yL/yR plot, corr / Hz readout, score, combo, "67!" banner | A | demo | |
-| M4 | `fusion.py` + `scoring.py`: ±0.5 s window, sub-scores (anti-phase, speed, amplitude, regularity, pronunciation, loudness, sync bonus), combo state machine | A | demo | sync bonus = word onsets vs hand peaks |
-| M5 | Keys: `t` re-record templates on site, `r` reset, `f` fullscreen, `q` quit | A | demo | |
+| M1 ✅ | `MotionBuffer` → `MotionFeatures` every 0.25 s (`code/motion.py`) | A | demo | 92–100 % windows pass on 4 real takes; distractors fail with the right reason; < 1.3 ms/frame |
+| M2 ✅ | `code/app.py`: live (w300) or `--replay <session>`; audio → speech plug-in; `--motion-only`; `--headless --out x.mp4 --fast`; logs every outcome to `data/app_logs/*.jsonl` | A | demo | replay of a 15 s take runs in real time on the VM CPU incl. Pose + UI |
+| M3 ✅ | `code/ui.py`: score, combo, gesture status / reason, corr / BPM / amplitude bars, last-67 breakdown, band-passed wrist plot with 6/7 + hit markers, "67!" banner, mic meter | A | demo | |
+| M4 ✅ | `code/fusion.py` + `code/scoring.py`: utterance ± 0.5 s window, hit / miss reasons / hint; 7 sub-scores (ranges in `config.py`); rhythm = stroke-period CV; sync = onset-to-wrist-top error vs a quarter period; combo multiplier | A | demo | tested with a stand-in /s/-burst detector on test67c_array: 11 × 67, scores 63–84 |
+| M5 ✅ | Keys: q quit, r reset, f fullscreen, m speech↔motion-only, d arms on/off, s fake speech event, space pause (replay), t → `det.record_templates()` | A | demo | |
 | M6 | One hit effect (flash / swirl warp) | A | nice | only if time |
 | E1 | Record test set (both of us): 10 good 67s + distractors (hands together, one hand, random waving, speech only, motion only, wrong words) | A+B | report | `record_session.py --name <label>` |
 | E2 | `make_results.py`: the 6 experiments of §8 → `results/` + `metrics.txt` | A+B | report | Hands-vs-Pose + sync numbers already measured |
@@ -217,8 +217,26 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 | R1 | Final report ≤ 8 pages (eeclass final format — file still needed in `final/`) | A+B | 12/24 | rewrite proposal sections into results |
 | R2 | 5-min video (.mp4 < 60 MB, 720p30) | A+B | 12/24 | record demo footage during rehearsal |
 
-### Interfaces (agree before coding)
+### Interfaces (in `code/events.py`)
 ```python
-SpeechEvent(t0, t1, t_six, t_seven, dist, hit)   # seconds on time.perf_counter() clock
-MotionFeatures(t_center, corr, f0, amp, peaksL, peaksR, ok)
+SpeechEvent(t0, t1, t_six=nan, t_seven=nan, dist=nan, hit=False, level_db=nan, label="")
+MotionFeatures(t_center, t0, t1, corr, f0, sharp, ampL, ampR, both_frac, peaksL, peaksR, ok, reason)
 ```
+All times in seconds on the `time.perf_counter()` clock (video times already corrected by 60 ms).
+
+### Speech plug-in contract (for B) — `code/speech.py`
+```python
+from events import SpeechEvent
+
+class SpeechDetector:
+    def __init__(self, fs): ...                   # fs = 16000
+    def feed(self, samples, t_first): ...         # float32 block (20 ms) + time of its first sample.
+                                                  # Called from the audio callback: only queue it!
+    def poll(self) -> list[SpeechEvent]: ...      # called every video frame; return NEW events only
+    def close(self): ...                          # optional
+    def record_templates(self): ...               # optional, key 't' in the app
+```
+- The app owns the microphone (`code/audio_io.py`, w300 → laptop array) and the clock; `t_first` is already on the shared clock.
+- Do the heavy work (VAD, MFCC, DTW) in your own worker thread; `poll()` just hands over finished events.
+- Fill `t_six` / `t_seven` (onsets) for the sync score, `level_db` for the energy score, and set `config.SPEECH_DIST_RANGE = (perfect, threshold)` so pronunciation is graded instead of 100 for every hit.
+- Test without a camera: `uv run code/app.py --replay data/sessions/test67c_array_20261218_202904` feeds the recorded audio through your detector in step with the video.

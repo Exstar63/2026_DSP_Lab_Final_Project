@@ -56,13 +56,20 @@ class PoseTracker:
         obs.scale = float(np.hypot((a.x - b.x) * w / h, a.y - b.y))
         return obs
 
+    ARM_LINKS = ((11, 12), (11, 13), (13, 15), (12, 14), (14, 16))  # shoulders, elbows, wrists
+
     @staticmethod
     def draw(frame, obs: TrackObs):
-        """Skeleton + big dots on the two wrists (in place)."""
+        """Arms (shoulder-elbow-wrist) + big dots on the two wrists (in place)."""
         if obs.raw is None:
             return
-        _mp_draw.draw_landmarks(frame, obs.raw, _mp_pose.POSE_CONNECTIONS)
         h, w = frame.shape[:2]
+        lm = obs.raw.landmark
+        p = lambda i: (int(lm[i].x * w), int(lm[i].y * h))
+        for a, b in PoseTracker.ARM_LINKS:
+            cv2.line(frame, p(a), p(b), (240, 240, 240), 3, cv2.LINE_AA)
+        for i in (11, 12, 13, 14):
+            cv2.circle(frame, p(i), 6, (240, 240, 240), -1, cv2.LINE_AA)
         for side, col in (("L", (255, 128, 0)), ("R", (0, 128, 255))):
             x, y = getattr(obs, "x" + side), getattr(obs, "y" + side)
             if not np.isnan(x):
