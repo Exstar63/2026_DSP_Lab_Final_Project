@@ -118,7 +118,11 @@ def analyse_window(t, yL, yR, scale, t0, t1, sos=None):
     sos = bandpass_sos() if sos is None else sos
     mf = MotionFeatures(t_center=0.5 * (t0 + t1), t0=t0, t1=t1)
     m = (t >= t0) & (t <= t1)
-    if m.sum() < 0.5 * (t1 - t0) * C.MOTION_FS:            # not enough frames
+    # enough frames for the window? Rate-independent: the frames must cover the window
+    # (first one within a quarter window of t0) at >= MIN_FPS. The analysis resamples
+    # to MOTION_FS anyway, so 10-20 fps laptops work too.
+    n = int(m.sum())
+    if n < max(6, C.MIN_FPS * (t1 - t0)) or t[m][0] > t0 + 0.25 * (t1 - t0):
         mf.reason = "no data"
         return mf
     okL, okR = ~np.isnan(yL[m]), ~np.isnan(yR[m])
@@ -221,6 +225,26 @@ class MotionBuffer:
         """Hand periods between t0 and t1 (see wave_cycles)."""
         t, yL, yR, scale = self.arrays()
         return wave_cycles(t, yL, yR, scale, t0, t1, self.sos)
+
+    def live(self):
+        """Fast readout for the UI: LIVE_WIN_S window every frame, speed from the
+        Hilbert phase over LIVE_FREQ_S, and a status that only switches after it held
+        for LIVE_HOLD_S (no flicker at transitions)."""
+        t1 = self.t_latest
+        mf = self.analyse(t1 - C.LIVE_WIN_S, t1)
+        te = t1 - C.LIVE_FREQ_LAG_S
+        w = self.cycles(te - C.LIVE_FREQ_S, te)
+        if np.isfinite(w) and mf.reason not in ("no data", "hands not found"):
+            mf.f0 = w / C.LIVE_FREQ_S                      # periods per second = Hz
+        state = (mf.ok, mf.reason)
+        if not hasattr(self, "_shown"):
+            self._shown, self._cand, self._cand_t = state, state, t1
+        if state != self._cand:                            # new candidate state
+            self._cand, self._cand_t = state, t1
+        elif state != self._shown and t1 - self._cand_t >= C.LIVE_HOLD_S:
+            self._shown = state                            # held long enough -> show it
+        mf.ok, mf.reason = self._shown
+        return mf
 
     def latest(self):
         """Analysis of the last window; recomputed once per hop."""

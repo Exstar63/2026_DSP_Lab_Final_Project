@@ -51,6 +51,17 @@ CORR_PASS = -0.6         # corr(yL, yR) must be below this for a 67
 F0_RANGE_HZ = (1.2, 5.0) # valid waving frequency range (natural pace 1.6-2.1 Hz in our takes)
 AMP_MIN = 0.15           # min RMS of filtered motion, in shoulder widths (tune)
 MOTION_HISTORY_S = 10.0  # live buffer length (s)
+# live readout on the right panel: shorter window, recomputed every frame, so the bars
+# follow the hands within ~0.3-0.6 s (the 2 s detection window lags ~1.1-1.3 s).
+# Speed = instantaneous frequency (waves in the last LIVE_FREQ_S), not the FFT peak,
+# which reads ~0.1-0.2 Hz low in a short window. Detection / scoring are unchanged.
+MIN_FPS = 6.0            # analysis needs at least this frame rate in a window (waving at
+                         # 1-3 Hz is still sampled above Nyquist; slower laptops run 10-20 fps)
+LIVE_WIN_S = 1.0
+LIVE_FREQ_S = 1.0
+LIVE_FREQ_LAG_S = 0.25   # speed is measured on [t - 1.25, t - 0.25]: the phase estimate is
+                         # biased at the newest edge (no future samples), ~10 % low there
+LIVE_HOLD_S = 0.10       # a new status (OK / reason) must hold this long before it is shown
 
 # ---- fusion (speech + motion) ----
 FUSION_PAD_S = 0.5       # motion window = utterance +/- this (s), at least MOTION_WIN_S long

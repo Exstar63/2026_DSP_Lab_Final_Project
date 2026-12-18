@@ -251,7 +251,7 @@ def main():
 
         # ---- draw ----
         view = frame.copy()
-        mf = buf.latest()
+        mf = buf.live()                                  # fast readout for the panel
         if show_skel:
             tracker.draw(view, obs)
         status = dict(mode="speech + motion" if not fusion.motion_only else "motion only",

@@ -158,7 +158,8 @@ class UI:
         mode_col = GREEN if status.get("speech") else YELLOW
         text(img, status.get("mode", ""), (x + 15, yt), 0.5, mode_col)
         fps = status.get("fps", 0)
-        text(img, f"{fps:4.1f} fps", (x + 200, yt), 0.5, GREEN if fps >= 25 else YELLOW)
+        text(img, f"{fps:4.1f} fps", (x + 200, yt), 0.5,
+             GREEN if fps >= 25 else (YELLOW if fps >= 12 else RED))
         text(img, f"wrists {100 * mf.both_frac:3.0f} %", (x + 300, yt), 0.5, GREY)
         if "mic_db" in status:
             db = status["mic_db"]
