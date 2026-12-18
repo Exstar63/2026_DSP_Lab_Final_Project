@@ -1,0 +1,14 @@
+[project]
+name = "sixseven-meter"
+version = "0.1.0"
+description = "67 Meter: real-time audio-visual 'six seven' detector (EE3662 DSP Lab final, Team 08)"
+requires-python = "==3.11.*"
+dependencies = [
+    "mediapipe==0.10.21",   # last release with bundled hand model + mp.solutions.hands
+    "numpy<2",              # required by mediapipe 0.10.21
+    "scipy",
+    "matplotlib",
+    "sounddevice",
+    "soundfile",
+    "cv2-enumerate-cameras",  # find the webcam by name (w300) instead of by index
+]

@@ -8,3 +8,9 @@ report/main.synctex.gz
 report/main.xdv
 report/main.pdf
 group08.pdf
+.venv/
+__pycache__/
+data/sessions/
+data/test/
+*.mp4
+*.wav

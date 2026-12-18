@@ -1,0 +1,187 @@
+# 67 Meter — Build Plan (v1, 2026-12-18)
+
+Team 08: 曹嵎榿 (A), 莊澤浩 (B). **Current status + remaining work: §10.** Proposal: `report/main.tex`. TA feedback: `group08.pdf`.
+
+## 0. Deadlines
+
+| Date | What | Weight |
+|---|---|---|
+| Mon 12/21 | Live demo, Delta 209 (peers + professor) | 60 % |
+| Thu 12/24 | Report (≤ 8 pages, 4–6 is good) + 5-min video (.mp4, < 60 MB, 720p30) | 40 % (no video → report = 0) |
+
+Rule: **a working demo by Saturday night**. Everything after that is tuning, polish and evaluation.
+
+## 1. Scope
+
+**Must have (demo):**
+- Live mirrored webcam view, both wrists tracked (**MediaPipe Pose**, switched from Hands on 12/18, see §2)
+- Motion: anti-phase check + waving frequency + amplitude
+- Speech: VAD → MFCC → DTW hit on "six seven"
+- Fusion: a 67 counts only if gesture + speech line up in time
+- Score + combo on screen, live y_L / y_R plot, corr and Hz readout
+- Failure cases shown on purpose (hands together; speech without moving)
+
+**Should have:** sync bonus (word onsets vs hand peaks), one hit effect (Lab 5 swirl warp or flash), recording mode for the test set.
+
+**Cut unless time is left:** palm-up check (TA: fragile from the front, so demote it to a soft bonus or drop it), Griffin-Lim robot voice, seam-carving face, two-player, beat mode.
+
+## 2. TA feedback → design changes
+
+| TA point | Change |
+|---|---|
+| No shoulders in MediaPipe Hands | **Switched to MediaPipe Pose** (wrists lm 15/16, sorted by screen x) → amplitude normalised by **shoulder width** (lm 11–12). Reason: Hands lost the blurred moving hand (both found 1 % / 15 % of frames in our first two takes); Pose kept 100 %, corr −0.95 / −0.96. Pose smoothing lag 4–8 ms → kept on. Hands = report comparison |
+| Palm-up check fragile | Not a gate. Optional soft bonus only |
+| Skin baseline grabs the face | Mask out the face box (Haar cascade) + AND with a frame-difference motion mask. Baseline is offline only (report) |
+| 2 s @ 30 Hz → 0.5 Hz FFT bins | Hann window + zero-pad to 512 points (0.06 Hz), parabolic peak interpolation; autocorrelation as a cross-check |
+| Causal band-pass lag | `sosfiltfilt` (zero-phase) on each 2 s window |
+| /ks/+/s/ merge, centroid spikes | Word onsets from **DTW path**: hand-label six/seven onsets in each template once, map them through the warping path. Centroid onsets kept as the comparison (report) |
+| Single-speaker templates | Templates from both of us (+ 1–2 friends), CMVN per utterance, min distance over templates |
+| Composite score calibration | Small set of deliberately varied takes; check the score ranking against our own ranking (report) |
+
+## 3. Architecture (real-time)
+
+```
+Thread V (main): cv2 capture → MediaPipe → (t, yL, yR, palm) → MotionBuffer
+                 every 0.25 s: resample to uniform 30 Hz → filtfilt → corr, f0, RMS, peaks
+                 draw UI
+Thread A (callback): sounddevice InputStream 16 kHz → ring buffer with timestamps
+Thread A2 (worker): every 50 ms: VAD on new frames; on segment end →
+                 MFCC + CMVN → DTW vs templates → SpeechEvent(t0, t1, t_six, t_seven, dist)
+Fusion (main):   on SpeechEvent: take the motion window covering [t0-0.5, t1+0.5]
+                 → pass/fail + sub-scores → Score / combo state machine → effect
+```
+- One clock for everything: `time.perf_counter()`. Webcam delay measured with claps (`tools/check_sync.py`): video ≈ 45–60 ms behind audio → `config.VIDEO_LATENCY_S = 0.060` subtracted from frame times. Audio time = block arrival time minus buffer latency (`inputBufferAdcTime` if available).
+- **Webcam fps is not constant** (drops in dim light), so always resample motion on timestamps (`np.interp`) before filtering.
+- Image y grows downwards → use `y = -(landmark.y)`.
+
+## 4. Parameters (starting values, tune on recordings)
+
+| Block | Value |
+|---|---|
+| Motion window / hop | 2.0 s / 0.25 s (try 3 s if the frequency is unstable) |
+| Band-pass | Butterworth order 2 SOS, 1.0–5.0 Hz, `sosfiltfilt` |
+| Pass rule | corr(yL, yR) < −0.6, f0 in 1.5–5 Hz, RMS/palm > 0.3 |
+| Audio | 16 kHz mono, 25 ms / 10 ms, 26 Mel bands, 13 MFCC (Lab 9 code), CMVN |
+| VAD | noise floor from the first 1 s; threshold floor + 10 dB, hangover 200 ms, segment 0.3–1.5 s |
+| DTW | Sakoe-Chiba band 25 %, distance / path length, threshold from ROC on recordings |
+| Fusion window | ±0.5 s |
+
+## 5. Repo layout
+
+```
+final/
+  build_plan.md  internal.md  report/
+  code/
+    app.py            # real-time main loop (V + fusion + UI)
+    config.py         # all parameters from §4
+    tracks.py         # TrackObs + CSV I/O shared by all trackers
+    pose.py           # MediaPipe Pose (main) → wrist heights yL, yR, shoulder width
+    hands.py          # MediaPipe Hands (comparison only) → palm heights, palm size
+    motion.py         # MotionBuffer, resample, filtfilt, corr, f0, peaks   (pure functions, testable offline)
+    audio_stream.py   # sounddevice ring buffer + timestamps
+    vad.py  mfcc.py  dtw.py   # mfcc.py adapted from Lab 9
+    speech.py         # segment → SpeechEvent (DTW + onset mapping)
+    fusion.py  scoring.py  ui.py  effects.py
+    skin_baseline.py  # offline comparison only
+  tools/
+    record_session.py # video.mp4 + frames.csv + track_pose.csv + audio.wav + meta.json; --mic, --list-mics
+    track_offline.py  # run pose / hands / pose --no-smooth on a session's video
+    plot_session.py   # heights, filtered, sliding corr (+ --compare tracker), spectrogram
+    record_templates.py  label_onsets.py
+    make_results.py   # all report figures + metrics.txt from data/test
+  data/templates/  data/test/   (git-ignore large files)
+  results/
+```
+Rule: `motion.py`, `speech.py`, `fusion.py`, `scoring.py` take arrays, not devices, so the **same code runs live and offline** on recordings (report numbers come from the offline runs).
+
+## 6. Who does what
+
+| | A (曹嵎榿) | B (莊澤浩) |
+|---|---|---|
+| Core | env, `record_session.py`, hands + motion, app loop, fusion, UI | audio stream, VAD, MFCC (Lab 9), DTW, templates + onset labels, speech events |
+| Report | Method: video/motion/fusion; experiments 3, 5, 6 | Method: speech; experiments 1, 2, 4 |
+| Shared | test-set recording, rehearsal, video | |
+
+Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and `MotionFeatures(t_center, corr, f0, amp, peaksL, peaksR, ok)`.
+
+## 7. Timeline
+
+**Fri 12/18 (tonight)**
+- [x] Environment: uv project in `final/` (`pyproject.toml` + `uv.lock`), **Python 3.11** (mediapipe has no Windows wheel for 3.8), `mediapipe==0.10.21` (last with bundled model + `mp.solutions.hands`), numpy < 2 → `uv sync`
+- [x] `code/config.py`, `code/hands.py`, `code/motion.py`, `tools/record_session.py`, `tools/plot_session.py` (tested on a synthetic session: f0 2.50 Hz, corr −0.97…−1.00 anti-phase → +1.00 in phase)
+- [ ] A: `record_session.py` + `hands.py`; plot yL/yR from a 10 s take → see anti-phase by eye
+- [ ] B: `record_templates.py`; 5 takes × 2 people of "six seven" + negatives ("sixty", "seventy", "seven six", random talk)
+
+**Sat 12/19 — MVP**
+- [ ] A: `motion.py` live (corr/f0/amp readout on screen)
+- [ ] B: VAD + MFCC + DTW live, prints hits with distances
+- [ ] Evening: `fusion.py` + basic score + combo → **end-to-end demo works**
+- [ ] Record the test set (both of us): 10 correct 67s, 5 each distractor (hands together, one hand, random waving, speech only, motion only, wrong words)
+
+**Sun 12/20 — robust + polish**
+- [ ] Tune thresholds on the test set (DTW ROC, corr threshold)
+- [ ] Onset mapping via DTW path + sync bonus
+- [ ] UI: live plots, big score, combo, 1 effect; "re-record templates" key for on-site setup
+- [ ] Noise rehearsal (music/talk in the background); decide on headset mic
+- [ ] Record raw footage for the 5-min video during rehearsal
+- [ ] **Code freeze 22:00**, tag `demo-v1`
+
+**Mon 12/21 — demo**
+- [ ] Bring headset mic, a desk lamp if the room is dark; re-record templates on site; keep a backup recording to play if live fails
+
+**Tue 12/22 – Thu 12/24 — evaluation + report + video**
+- [ ] `make_results.py` on `data/test` (experiments below) → `results/` + `metrics.txt`
+- [ ] Report ≤ 8 pages (rewrite the proposal into the final report format from eeclass)
+- [ ] Edit + upload the 5-min video
+
+## 8. Report experiments (all offline, from recordings)
+
+1. Detection: precision / recall + confusion matrix (67 vs each distractor)
+2. DTW threshold sweep → ROC, chosen operating point; single- vs multi-speaker templates, with/without CMVN
+3. Band-pass cutoffs and window length vs corr separation (67 vs hands-together)
+4. Onset accuracy: DTW-path vs centroid/energy onsets against hand labels (TA extension 1)
+5. Tracking: Pose vs Hands vs skin baseline (both-found rate, corr on the same takes, ms/frame) — first numbers: Hands 1 % / 15 % both found, corr −0.35 / −0.57; Pose 100 %, −0.95 / −0.96
+6. A/V sync (clap test, 6 claps: +45 ± 8 ms motion peak, contact 60–80 ms → 60 ms correction) + latency (end of gesture → score shown) + score calibration on varied takes (TA extension 2)
+
+## 9. Open items
+- [ ] Final report format file from eeclass → put it in `final/`
+- [ ] Video upload deadline (assume 12/24 with the report)
+
+## 10. Status & remaining work (updated 12/18 21:00)
+
+### Done (video side + infrastructure)
+- uv env (Python 3.11, mediapipe 0.10.21, cv2-enumerate-cameras) → `uv sync`
+- Devices by name (`code/devices.py`): camera w300 → index 0; mic w300 → laptop "Microphone Array". `--list-devices` shows the choice
+- Tracking: **MediaPipe Pose** wrists (`code/pose.py`), shoulder-width scale; Hands kept for comparison
+- Motion DSP functions (`code/motion.py`): resample on timestamps, zero-phase band-pass, corr, f0 (zero-pad + parabolic), sliding corr — validated offline (corr −0.94…−0.96, 100 % windows pass on 4 real takes)
+- Recorder / offline tracker / plots / A-V sync check (`tools/`); webcam delay 60 ms corrected
+
+### Remaining
+
+| # | Item | Owner | Needed for | Notes |
+|---|---|---|---|---|
+| S1 | `record_templates.py`: record N takes of "six seven" + negatives ("sixty", "seventy", "seven six", other talk) to `data/templates/` | B | demo | reuse `devices.resolve_mic()`; 16 kHz |
+| S2 | `label_onsets.py`: mark "six" / "seven" onsets in each template once (click on spectrogram or auto from /s/ peaks + check) | B | sync bonus | stored next to the template (json) |
+| S3 | `vad.py`: energy (+ZCR) speech segments, noise floor from first 1 s, hangover 200 ms, 0.3–1.5 s | B | demo | |
+| S4 | `mfcc.py`: port Lab 9 MFCC (25 ms / 10 ms, 26 Mel, 13 coeffs) + CMVN per utterance | B | demo | check the w300 tone comb (2.4–4.8 kHz) does not hurt; notch / spectral subtraction if it does |
+| S5 | `dtw.py`: DTW with Sakoe-Chiba band, path-length-normalised distance, returns path | B | demo | min over templates of both speakers |
+| S6 | `speech.py`: streaming worker → `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` on the perf_counter clock; onsets mapped through the DTW path | B | demo | audio time = `t_audio0` logic in `record_session.py` |
+| S7 | DTW threshold from recordings (hits vs negatives) | B | demo | ROC later for report |
+| M1 | `MotionBuffer` (live ring buffer of TrackObs) → every 0.25 s `MotionFeatures(t_center, corr, f0, amp, peaksL, peaksR, ok)` | A | demo | functions exist in `motion.py` |
+| M2 | `app.py`: camera + Pose loop, audio stream + speech thread, motion every 0.25 s | A | demo | |
+| M3 | `ui.py`: mirrored view + skeleton, live yL/yR plot, corr / Hz readout, score, combo, "67!" banner | A | demo | |
+| M4 | `fusion.py` + `scoring.py`: ±0.5 s window, sub-scores (anti-phase, speed, amplitude, regularity, pronunciation, loudness, sync bonus), combo state machine | A | demo | sync bonus = word onsets vs hand peaks |
+| M5 | Keys: `t` re-record templates on site, `r` reset, `f` fullscreen, `q` quit | A | demo | |
+| M6 | One hit effect (flash / swirl warp) | A | nice | only if time |
+| E1 | Record test set (both of us): 10 good 67s + distractors (hands together, one hand, random waving, speech only, motion only, wrong words) | A+B | report | `record_session.py --name <label>` |
+| E2 | `make_results.py`: the 6 experiments of §8 → `results/` + `metrics.txt` | A+B | report | Hands-vs-Pose + sync numbers already measured |
+| E3 | Skin-segmentation baseline (face mask + motion mask), offline only | A | report | optional, comparison only |
+| D1 | Rehearsal with background noise, code freeze Sun 22:00, tag `demo-v1`, backup video | A+B | demo | bring the w300; run `check_sync.py` once on site |
+| R1 | Final report ≤ 8 pages (eeclass final format — file still needed in `final/`) | A+B | 12/24 | rewrite proposal sections into results |
+| R2 | 5-min video (.mp4 < 60 MB, 720p30) | A+B | 12/24 | record demo footage during rehearsal |
+
+### Interfaces (agree before coding)
+```python
+SpeechEvent(t0, t1, t_six, t_seven, dist, hit)   # seconds on time.perf_counter() clock
+MotionFeatures(t_center, corr, f0, amp, peaksL, peaksR, ok)
+```
