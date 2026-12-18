@@ -14,3 +14,4 @@ data/sessions/
 data/test/
 *.mp4
 *.wav
+data/app_logs/

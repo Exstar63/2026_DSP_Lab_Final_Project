@@ -1,0 +1,271 @@
+"""67 Meter — real-time app.
+
+    uv run code/app.py                        # live: w300 camera + mic, Pose, speech if available
+    uv run code/app.py --motion-only          # gesture only (no speech needed)
+    uv run code/app.py --replay data/sessions/<folder>          # replay a recorded take
+    uv run code/app.py --replay <folder> --headless --out out.mp4 --fast   # offline render
+
+Keys: q/Esc quit, r reset score, f fullscreen, m speech <-> motion-only, d skeleton on/off,
+      s fake "six seven" event (test fusion without speech), space pause (replay),
+      t record speech templates (if the speech part provides it).
+
+Speech plug-in (build_plan.md section 10): if code/speech.py exists and defines
+    class SpeechDetector:
+        def __init__(self, fs): ...
+        def feed(self, samples, t_first): ...   # called from the audio callback: only queue!
+        def poll(self) -> list[SpeechEvent]: ...   # called every frame, returns new events
+        def close(self): ...                        # optional
+        def record_templates(self): ...             # optional, key 't'
+the app feeds it the microphone and fuses its events with the motion. Without it the
+app runs in motion-only mode.
+"""
+import argparse, json, os, sys, time
+from datetime import datetime
+
+import numpy as np
+import cv2
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import config as C                           # noqa: E402
+from pose import PoseTracker                 # noqa: E402
+from motion import MotionBuffer              # noqa: E402
+from scoring import Scorer                   # noqa: E402
+from fusion import Fusion                    # noqa: E402
+from events import SpeechEvent               # noqa: E402
+from ui import UI                            # noqa: E402
+
+WIN = "67 Meter"
+
+
+# ---------------- frame sources ----------------
+class LiveSource:
+    """Webcam (w300 by name). Frame time = read time - webcam delay, on perf_counter."""
+    def __init__(self, cam=None):
+        from devices import open_camera
+        self.cap, self.name = open_camera(cam)
+
+    def read(self):
+        ok, frame = self.cap.read()
+        if not ok:
+            return None, None
+        return cv2.flip(frame, 1), time.perf_counter() - C.VIDEO_LATENCY_S
+
+    def now(self):
+        return time.perf_counter()
+
+    def close(self):
+        self.cap.release()
+
+
+class ReplaySource:
+    """Recorded session: video.mp4 + frames.csv (+ audio.wav for the speech part).
+    Uses the session's own clock (t = 0 at the start of the recording)."""
+    def __init__(self, folder, realtime=True):
+        self.folder, self.realtime = folder, realtime
+        meta = json.load(open(os.path.join(folder, "meta.json")))
+        f = os.path.join(folder, "frames.csv")
+        if os.path.exists(f):
+            t = np.loadtxt(f, skiprows=1, ndmin=1)
+        else:                                            # very first sessions
+            t = np.genfromtxt(os.path.join(folder, "hands.csv"), delimiter=",", names=True)["t"]
+        self.t = t - (C.VIDEO_LATENCY_S - meta.get("video_latency_applied", 0.0))
+        self.meta = meta
+        self.cap = cv2.VideoCapture(os.path.join(folder, "video.mp4"))
+        self.i = 0
+        self.name = f"replay {os.path.basename(folder)}"
+        self.paused = False
+        self._wall0 = None
+        self._t_cur = self.t[0]
+
+    def read(self):
+        if self.i >= len(self.t):
+            return None, None
+        ok, frame = self.cap.read()                      # frames are already mirrored
+        if not ok:
+            return None, None
+        t = self.t[self.i]
+        self.i += 1
+        if self.realtime:                                 # pace playback to real time
+            if self._wall0 is None:
+                self._wall0 = time.perf_counter() - t
+            wait = self._wall0 + t - time.perf_counter()
+            if wait > 0:
+                time.sleep(wait)
+        self._t_cur = t
+        return frame, t
+
+    def now(self):
+        return self._t_cur
+
+    def audio(self):
+        """(samples, t of first sample) of the recorded microphone, or None."""
+        p = os.path.join(self.folder, "audio.wav")
+        if not os.path.exists(p):
+            return None
+        import soundfile as sf
+        a, fs = sf.read(p, dtype="float32")
+        return a, self.meta["t_audio0"]
+
+    def close(self):
+        self.cap.release()
+
+
+def load_speech():
+    """The speech part, if it exists (code/speech.py); otherwise None."""
+    try:
+        import speech
+        return speech.SpeechDetector(fs=C.AUDIO_FS)
+    except ImportError:
+        return None
+    except Exception as e:                              # speech present but broken: keep going
+        print(f"WARNING: speech part failed to start ({e!r}) -> motion-only mode")
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--replay", default=None, help="session folder to replay instead of the camera")
+    ap.add_argument("--cam", default=None, help="camera index or name part (default w300)")
+    ap.add_argument("--mic", default=None, help="mic index or name part (default w300, then laptop)")
+    ap.add_argument("--motion-only", action="store_true", help="ignore speech, score the gesture only")
+    ap.add_argument("--headless", action="store_true", help="no window (needs --out or just logs)")
+    ap.add_argument("--out", default=None, help="write the displayed frames to this .mp4")
+    ap.add_argument("--fast", action="store_true", help="replay as fast as possible")
+    args = ap.parse_args()
+
+    src = ReplaySource(args.replay, realtime=not args.fast) if args.replay else LiveSource(args.cam)
+    print(f"video: {src.name}")
+    tracker = PoseTracker()
+    buf = MotionBuffer()
+    scorer = Scorer()
+    det = None if args.motion_only else load_speech()
+    fusion = Fusion(buf, scorer, motion_only=det is None)
+    ui = UI()
+
+    # ---- audio into the speech part ----
+    mic = None
+    replay_audio = None
+    if det is not None and args.replay is None:
+        from devices import resolve_mic
+        from audio_io import AudioInput
+        idx, mic_name = resolve_mic(args.mic)
+        mic = AudioInput(idx, on_block=det.feed)
+        mic.start()
+        print(f"mic: {mic_name}")
+    elif det is not None:
+        replay_audio = src.audio()                     # fed block by block, in step with video
+        a_pos = 0
+    print(f"mode: {'speech + motion' if det else 'motion only'}")
+
+    # ---- log of every outcome (for score calibration in the report) ----
+    log_dir = os.path.join(ROOT, "data", "app_logs")
+    os.makedirs(log_dir, exist_ok=True)
+    log = open(os.path.join(log_dir, f"{datetime.now():%Y%m%d_%H%M%S}.jsonl"), "w")
+
+    writer = None
+    if not args.headless:
+        cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(WIN, C.CAM_WIDTH, C.CAM_HEIGHT)
+    full, show_skel = False, True
+    fps, t_prev = 0.0, None
+    frame = None
+
+    while True:
+        paused = getattr(src, "paused", False)
+        if not paused or frame is None:
+            frame, t = src.read()
+            if frame is None:
+                break
+            obs = tracker.process(frame, t)
+            buf.add(obs)
+            now = src.now()
+            if t_prev is not None and t > t_prev:
+                fps = 0.9 * fps + 0.1 / (t - t_prev) if fps else 1 / (t - t_prev)
+            t_prev = t
+
+            # replay: feed the recorded audio up to the current time, in 20 ms blocks
+            if replay_audio is not None:
+                a, ta0 = replay_audio
+                while a_pos < len(a) and ta0 + (a_pos + C.AUDIO_BLOCK) / C.AUDIO_FS <= now:
+                    det.feed(a[a_pos:a_pos + C.AUDIO_BLOCK], ta0 + a_pos / C.AUDIO_FS)
+                    a_pos += C.AUDIO_BLOCK
+
+            # speech events -> fusion -> outcomes
+            if det is not None:
+                for ev in det.poll():
+                    fusion.add_speech(ev)
+                    ui.on_speech(ev)
+            for o in fusion.update(now):
+                ui.on_outcome(o)
+                rec = dict(kind=o.kind, t=o.t, text=o.text)
+                if o.result is not None:
+                    rec.update(total=o.result.total, points=o.result.points, combo=o.result.combo,
+                               motion_only=o.result.motion_only,
+                               parts={k: (None if not np.isfinite(v) else v) for k, v in o.result.parts.items()})
+                    print(f"[{now:8.2f}] 67! {o.result.total:5.1f} -> +{o.result.points} (combo {o.result.combo})")
+                else:
+                    print(f"[{now:8.2f}] {o.kind}: {o.text}")
+                if o.motion is not None:
+                    rec.update(corr=o.motion.corr, f0=o.motion.f0, amp=o.motion.amp)
+                log.write(json.dumps(rec) + "\n")
+                log.flush()
+
+        # ---- draw ----
+        view = frame.copy()
+        mf = buf.latest()
+        if show_skel:
+            tracker.draw(view, obs)
+        status = dict(mode="speech + motion" if not fusion.motion_only else "motion only",
+                      speech=not fusion.motion_only, fps=fps, paused=paused)
+        if mic is not None:
+            status["mic_db"] = mic.level_db()
+        ui.draw(view, src.now(), mf, buf, scorer, status)
+
+        if args.out:
+            if writer is None:
+                h, w = view.shape[:2]
+                writer = cv2.VideoWriter(args.out, cv2.VideoWriter_fourcc(*"mp4v"), C.CAM_FPS, (w, h))
+            writer.write(view)
+        if args.headless:
+            continue
+        cv2.imshow(WIN, view)
+        k = cv2.waitKey(1) & 0xFF
+        if k in (ord("q"), 27):
+            break
+        elif k == ord("r"):
+            scorer.reset()
+        elif k == ord("f"):
+            full = not full
+            cv2.setWindowProperty(WIN, cv2.WND_PROP_FULLSCREEN,
+                                  cv2.WINDOW_FULLSCREEN if full else cv2.WINDOW_NORMAL)
+        elif k == ord("m") and det is not None:
+            fusion.motion_only = not fusion.motion_only
+        elif k == ord("d"):
+            show_skel = not show_skel
+        elif k == ord("s"):                              # test: pretend "six seven" was just said
+            n = src.now()
+            ev = SpeechEvent(t0=n - 1.0, t1=n - 0.3, hit=True, label="test key")
+            fusion.add_speech(ev)
+        elif k == ord(" ") and args.replay:
+            src.paused = not src.paused
+        elif k == ord("t") and det is not None and hasattr(det, "record_templates"):
+            det.record_templates()
+
+    # ---- clean up ----
+    print(f"total {scorer.total_points} points, {scorer.count} x 67, best combo {scorer.best_combo}")
+    log.close()
+    if writer is not None:
+        writer.release()
+    if mic is not None:
+        mic.stop()
+    if det is not None and hasattr(det, "close"):
+        det.close()
+    tracker.close()
+    src.close()
+    cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
