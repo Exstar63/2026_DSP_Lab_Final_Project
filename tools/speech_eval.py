@@ -5,6 +5,7 @@ Usage (from final/):
     uv run tools/speech_eval.py --cross-speaker       # each take only vs the OTHER speakers' templates
     uv run tools/speech_eval.py --no-cmvn             # same without CMVN (report experiment 2)
     uv run tools/speech_eval.py --session data/sessions/good67_...   # events in a recording
+    uv run tools/speech_eval.py --session <folder> --method dtw      # same with DTW templates
 
 Leave-one-out: every template recording is treated as a test utterance and matched
 against all the other templates (never itself). "six_seven" takes are the positives,
@@ -114,7 +115,7 @@ def eval_session(args):
     folder = args.session
     meta = json.load(open(os.path.join(folder, "meta.json")))
     audio, fs = sf.read(os.path.join(folder, "audio.wav"))
-    rec = S.Recognizer()
+    rec = S.make_recognizer(args.method)
     print(f"{len(rec.templates)} templates ({rec.n_pos} six_seven), threshold {rec.threshold}")
     evs = S.detect_events(audio, fs, meta["t_audio0"], rec)
     print(f"{'t0':>6} {'t1':>6} {'six':>6} {'seven':>6} {'dist':>5} {'neg':>5} hit  nearest")
@@ -157,6 +158,8 @@ def main():
     ap.add_argument("--cross-speaker", action="store_true")
     ap.add_argument("--no-cmvn", action="store_true")
     ap.add_argument("--no-show", action="store_true")
+    ap.add_argument("--method", default=None, choices=["kws", "dtw"],
+                    help="recogniser for --session (default config.SPEECH_METHOD)")
     args = ap.parse_args()
     if args.no_cmvn:
         C.USE_CMVN = False

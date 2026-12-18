@@ -59,7 +59,7 @@ class StreamingVAD:
             if self.floor is None:                       # still learning the floor
                 self.noise_e.append(e)
                 if len(self.noise_e) >= self.n_noise:
-                    self.floor = float(np.median(self.noise_e))
+                    self.floor = max(float(np.median(self.noise_e)), C.VAD_FLOOR_MIN_DB)
                 self.trace.append((k, e, z, False))
                 continue
             sp = self.is_speech(e, z)
@@ -71,7 +71,8 @@ class StreamingVAD:
                 self.last = k
             elif self.start is None:
                 # silence: let the floor follow slow changes of the room noise
-                self.floor = C.VAD_FLOOR_ALPHA * self.floor + (1 - C.VAD_FLOOR_ALPHA) * e
+                self.floor = max(C.VAD_FLOOR_ALPHA * self.floor + (1 - C.VAD_FLOOR_ALPHA) * e,
+                                 C.VAD_FLOOR_MIN_DB)
             if self.start is not None:
                 self.seg_e.append((k, e))
                 if k - self.last >= self.hang:          # silence long enough -> close
