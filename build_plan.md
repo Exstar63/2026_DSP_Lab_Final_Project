@@ -224,6 +224,16 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 - **For B — continuous chanting:** the VAD merges ~1.5 phrases into one segment (0.8–1.5 s) when "six seven" is repeated without pauses → one event per ~1.3 s instead of per phrase, missed phrases, waves too high (2.0–2.7 instead of ~1.7). Suggest splitting segments at each "six" onset (fricative run after a gap) or keyword-spotting the template inside longer segments.
 - `config.py` merge conflict (fusion/scoring block vs speech block) resolved by keeping both.
 
+### Status check (12/18 21:45)
+| Area | State |
+|---|---|
+| Video / motion / app (A) | ✅ First **live** run on the laptop (12/18 21:23, motion-only, 84 s): 33 × 67, corr −0.85…−0.96, f0 2.1–2.5 Hz, totals 69–90. Waves per "six seven" added after that run (pass ≥ 1.5) |
+| Speech code (B) | ✅ DTW (`speech.Recognizer`) + KWS classifier (`kws.py`, `speech.make_recognizer()`, `SPEECH_METHOD = "kws"`); app connects through `speech_plugin.py` (fixed 21:45 to use `make_recognizer()`) |
+| Speech data | ❌ `models/kws.joblib` and `data/templates/` are not in the repo yet → the app falls back to motion-only on A's laptop. B: commit the model (+ a few templates as DTW fallback) |
+| Continuous chanting | ⚠️ one event per VAD segment; chanting without pauses merges ~1.5 phrases per segment (see update above). With KWS, emitting one event per "six → seven" pair found inside a segment would fix it |
+| First full live test (camera + w300 mic + KWS) | ⏳ after the model is pulled |
+| E1 test set, E2 `make_results.py`, report, video | ⏳ |
+
 ### Interfaces (in `code/events.py`)
 ```python
 SpeechEvent(t0, t1, t_six=nan, t_seven=nan, dist=nan, hit=False, level_db=nan, label="")

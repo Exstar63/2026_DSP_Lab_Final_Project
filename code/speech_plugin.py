@@ -39,14 +39,17 @@ class SpeechDetector:
     def __init__(self, fs=C.AUDIO_FS):
         import speech                         # the speech part (teammate)
         self.stream = FeedStream(fs)
-        rec = speech.Recognizer()
-        if rec.n_pos == 0:
-            raise RuntimeError("no 'six_seven' templates in data/templates "
-                               "(record them with tools/record_templates.py)")
+        # config.SPEECH_METHOD: "kws" classifier (models/kws.joblib), falls back to DTW
+        rec = speech.make_recognizer()
+        if isinstance(rec, speech.Recognizer):                       # DTW templates
+            if rec.n_pos == 0:
+                raise RuntimeError("no KWS model (models/kws.joblib) and no 'six_seven' "
+                                   "templates in data/templates")
+            print(f"speech: DTW, {rec.n_pos} six_seven templates, threshold {rec.threshold}")
+        else:
+            print(f"speech: {type(rec).__name__}, word threshold {rec.threshold}")
         self.worker = speech.SpeechWorker(self.stream, rec)
         self.worker.start()
-        print(f"speech: {rec.n_pos} six_seven templates, {len(rec.templates)} in total, "
-              f"DTW threshold {rec.threshold}")
 
     def feed(self, x, t_first):               # audio callback: only queues
         self.stream.feed(x, t_first)
@@ -57,7 +60,7 @@ class SpeechDetector:
     def record_templates(self):
         """Key 't': re-read data/templates (after re-recording them on site)."""
         n = self.worker.reload_templates()
-        print(f"speech: reloaded templates ({n} six_seven)")
+        print(f"speech: reloaded recogniser ({n} six_seven templates / KWS model)")
 
     def close(self):
         self.worker.stop()
