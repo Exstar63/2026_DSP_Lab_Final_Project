@@ -1,13 +1,16 @@
 """67 Meter — real-time app.
 
-    uv run code/app.py                        # live: w300 camera + mic, Pose, speech if available
+    uv run code/app.py                        # game: menu -> 15/30/60 s round -> score + leaderboard
+    uv run code/app.py --free                 # free play: always scoring, no timer
     uv run code/app.py --motion-only          # gesture only (no speech needed)
     uv run code/app.py --replay data/sessions/<folder>          # replay a recorded take
     uv run code/app.py --replay <folder> --headless --out out.mp4 --fast   # offline render
 
-Keys: q/Esc quit, r reset score, f fullscreen, m speech <-> motion-only, d skeleton on/off,
-      s fake "six seven" event (test fusion without speech), space pause (replay),
-      t record speech templates (if the speech part provides it).
+Game keys: menu: 1/2/3 round length, Space/Enter start, q quit; round: Esc abort;
+      results: type a name, Enter save, Esc skip.
+Other keys: f fullscreen, m speech <-> motion-only, d arm lines on/off, s fake "six seven"
+      event (test fusion without speech), t reload speech model/templates;
+      free play only: q/Esc quit, r reset score, space pause (replay).
 
 Speech plug-in (build_plan.md section 10): code/speech_plugin.py wraps the speech part
 (speech.py: SpeechWorker + Recognizer, templates in data/templates) as
@@ -36,6 +39,7 @@ from scoring import Scorer                   # noqa: E402
 from fusion import Fusion                    # noqa: E402
 from events import SpeechEvent               # noqa: E402
 from ui import UI                            # noqa: E402
+from game import Game                        # noqa: E402
 
 WIN = "67 Meter"
 
@@ -135,6 +139,9 @@ def main():
     ap.add_argument("--headless", action="store_true", help="no window (needs --out or just logs)")
     ap.add_argument("--out", default=None, help="write the displayed frames to this .mp4")
     ap.add_argument("--fast", action="store_true", help="replay as fast as possible")
+    ap.add_argument("--free", action="store_true", help="free play: no menu / timer, always scoring")
+    ap.add_argument("--auto-start", action="store_true", help="start a round right away (testing)")
+    ap.add_argument("--duration", type=int, default=None, help="round length for --auto-start (s)")
     args = ap.parse_args()
 
     src = ReplaySource(args.replay, realtime=not args.fast) if args.replay else LiveSource(args.cam)
@@ -145,6 +152,10 @@ def main():
     det = None if args.motion_only else load_speech()
     fusion = Fusion(buf, scorer, motion_only=det is None)
     ui = UI()
+    game = None if args.free else Game()
+    if game is not None and args.duration in C.GAME_DURATIONS_S:
+        game.idx = C.GAME_DURATIONS_S.index(args.duration)
+    auto_started = False
 
     # ---- audio into the speech part ----
     mic = None
@@ -194,12 +205,34 @@ def main():
                     det.feed(a[a_pos:a_pos + C.AUDIO_BLOCK], ta0 + a_pos / C.AUDIO_FS)
                     a_pos += C.AUDIO_BLOCK
 
-            # speech events -> fusion -> outcomes
+            # game timers (menu -> countdown -> round -> results)
+            if game is not None:
+                if args.auto_start and not auto_started:
+                    game.start(now)
+                    auto_started = True
+                if game.update(now, scorer, fusion) == "round_start":
+                    scorer.reset()
+                    fusion.reset(now)
+                    ui.reset()
+                    log.write(json.dumps(dict(kind="round_start", t=now, duration=game.duration)) + "\n")
+                if game.state == "result" and game.stats is not None and not getattr(game, "_logged", False):
+                    log.write(json.dumps(dict(kind="round_end", t=now, **game.stats)) + "\n")
+                    print(f"round over: {game.stats}")
+                    game._logged = True
+                elif game.state != "result":
+                    game._logged = False
+            scoring = game is None or game.scoring
+
+            # speech events -> fusion -> outcomes (only while a round is running)
             if det is not None:
                 for ev in det.poll():
-                    fusion.add_speech(ev)
-                    ui.on_speech(ev)
-            for o in fusion.update(now):
+                    if scoring and (game is None or game.accept_speech(ev)):
+                        fusion.add_speech(ev)
+                        ui.on_speech(ev)
+            outcomes = []
+            if scoring:
+                outcomes = fusion.update(now, allow_new=game is None or game.motion_only_allowed)
+            for o in outcomes:
                 ui.on_outcome(o)
                 rec = dict(kind=o.kind, t=o.t, text=o.text)
                 if o.result is not None:
@@ -226,6 +259,8 @@ def main():
         if mic is not None:
             status["mic_db"] = mic.level_db()
         ui.draw(view, src.now(), mf, buf, scorer, status)
+        if game is not None:
+            game.draw(view, src.now(), view.shape[1] - UI.PANEL_W)
 
         if args.out:
             if writer is None:
@@ -236,9 +271,17 @@ def main():
             continue
         cv2.imshow(WIN, view)
         k = cv2.waitKey(1) & 0xFF
-        if k in (ord("q"), 27):
+        if k == 255:                                     # no key
+            continue
+        if game is not None:
+            consumed, action = game.key(k, src.now())
+            if action == "quit":
+                break
+            if consumed:
+                continue
+        elif k in (ord("q"), 27):
             break
-        elif k == ord("r"):
+        if k == ord("r") and game is None:
             scorer.reset()
         elif k == ord("f"):
             full = not full
@@ -252,7 +295,7 @@ def main():
             n = src.now()
             ev = SpeechEvent(t0=n - 1.0, t1=n - 0.3, hit=True, label="test key")
             fusion.add_speech(ev)
-        elif k == ord(" ") and args.replay:
+        elif k == ord(" ") and args.replay and game is None:
             src.paused = not src.paused
         elif k == ord("t") and det is not None and hasattr(det, "record_templates"):
             det.record_templates()

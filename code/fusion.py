@@ -45,6 +45,15 @@ class Fusion:
     def add_speech(self, ev: SpeechEvent):
         self.pending.append(ev)
 
+    def reset(self, t_now):
+        """New round: forget pending phrases, the "six" chain and the gesture run."""
+        self.pending = []
+        self.prev_six = -np.inf
+        self.ok_since = None
+        self.t_last_motion_only = t_now
+        self.t_last_speech_hit = t_now
+        self.t_last_hint = t_now
+
     def _window(self, ev):
         """Motion window around an utterance: utterance +/- pad, at least MOTION_WIN_S."""
         t0, t1 = ev.t0 - C.FUSION_PAD_S, ev.t1 + C.FUSION_PAD_S
@@ -66,8 +75,10 @@ class Fusion:
             w0, w1 = mid - C.CYCLE_DEFAULT_S / 2, mid + C.CYCLE_DEFAULT_S / 2
         return self.buf.cycles(w0, w1), t_six
 
-    def update(self, t_now):
-        """Call every frame. Returns a list of Outcomes (usually empty)."""
+    def update(self, t_now, allow_new=True):
+        """Call every frame. Returns a list of Outcomes (usually empty).
+        allow_new=False (game grace period): only finish pending speech events, no
+        motion-only 67s or hints."""
         out = []
         self.scorer.tick(t_now)
         latest = self.buf.latest()
@@ -105,6 +116,8 @@ class Fusion:
         else:
             self.ok_since = None
         held = (latest.t1 - self.ok_since) if self.ok_since is not None else 0.0
+        if not allow_new:
+            return out
         if self.motion_only:
             if held >= C.MOTION_ONLY_HOLD_S and t_now - self.t_last_motion_only >= C.MOTION_ONLY_PERIOD_S:
                 # no speech rhythm here: count waves over a nominal 1 s cycle

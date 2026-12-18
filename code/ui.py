@@ -40,13 +40,20 @@ def bar(img, x, y, w, h, frac, col, mark=None):
 
 class UI:
     PANEL_W = 360
-    STRIP_H = 170
+    STRIP_H = 190                    # bottom strip = wave plot + footer
+    FOOTER_H = 30                    # status line under the plot
     PLOT_S = 5.0                     # seconds shown in the bottom plot
 
     def __init__(self):
         self.banner = None           # (t_shown, Outcome) of the last 67
         self.message = None          # (t_shown, text, colour)
         self.marks = []              # (t, kind) markers for the plot: "six", "seven", "hit", "miss"
+
+    def reset(self):
+        """New round: clear banner, message and plot markers."""
+        self.banner = None
+        self.message = None
+        self.marks = []
 
     # ---- events from the app ----
     def on_outcome(self, o):
@@ -70,11 +77,12 @@ class UI:
         shade(img, px, 0, W, H)
         shade(img, 0, H - self.STRIP_H, px, H)
         text(img, "67 METER", (20, 45), 1.3, YELLOW, 2)
-        self._panel(img, px, mf, scorer, status)
-        self._plot(img, 0, H - self.STRIP_H, px, self.STRIP_H, t_now, buf)
+        self._panel(img, px, mf, scorer)
+        self._plot(img, 0, H - self.STRIP_H, px, self.STRIP_H - self.FOOTER_H, t_now, buf)
+        self._footer(img, 0, H - self.FOOTER_H, px, mf, status)
         self._banner(img, t_now, px)
 
-    def _panel(self, img, x, mf, scorer, status):
+    def _panel(self, img, x, mf, scorer):
         x0 = x + 20
         text(img, "SCORE", (x0, 45), 0.7, GREY)
         text(img, f"{scorer.total_points}", (x0, 115), 2.2, WHITE, 3)
@@ -106,31 +114,17 @@ class UI:
             mark=C.AMP_MIN / 1.0)
 
         # breakdown of the last 67 (stays until the next one)
-        y = 478
+        y = 485
         if scorer.history:
             r = scorer.history[-1]
             wv = f",  {r.waves:.1f} waves" if np.isfinite(r.waves) else ""
-            text(img, f"last 67: {r.total:.0f} pts{wv}", (x0, y), 0.55, YELLOW)
-            y += 22
+            text(img, f"last 67: {r.total:.0f} pts{wv}", (x0, y), 0.6, YELLOW)
+            y += 32
             for k, v in r.parts.items():
                 if np.isfinite(v):
-                    text(img, f"{PART_NAMES[k]}", (x0 + 10, y), 0.45, GREY)
-                    bar(img, x0 + 150, y - 10, 150, 10, v / 100, GREEN if v >= 60 else (0, 160, 230))
-                    y += 18
-
-        # status lines
-        H = img.shape[0]
-        y = H - 78
-        mode_col = GREEN if status.get("speech") else YELLOW
-        text(img, f"mode: {status.get('mode', '')}", (x0, y), 0.5, mode_col)
-        text(img, f"{status.get('fps', 0):4.1f} fps   wrists {100 * mf.both_frac:3.0f} %", (x0, y + 20), 0.5, GREY)
-        if "mic_db" in status:
-            db = status["mic_db"]
-            text(img, f"mic {db:5.1f} dB", (x0 + 190, y), 0.5, GREY)
-            bar(img, x0 + 190, y + 8, 110, 10, (db + 80) / 80, GREEN)
-        if status.get("paused"):
-            text(img, "PAUSED", (x0 + 190, y + 20), 0.5, YELLOW)
-        text(img, "q quit  r reset  f full  m mode  s test", (x0, H - 15), 0.45, GREY)
+                    text(img, PART_NAMES[k], (x0 + 5, y), 0.5, WHITE)
+                    bar(img, x0 + 165, y - 12, 135, 13, v / 100, GREEN if v >= 60 else (0, 160, 230))
+                    y += 27
 
     def _plot(self, img, x, y, w, h, t_now, buf):
         tu, a, b = buf.filtered_tail(self.PLOT_S)
@@ -157,6 +151,24 @@ class UI:
             cv2.polylines(img, [pts], False, col, 2, cv2.LINE_AA)
         text(img, "left", (x + w - 120, y + 22), 0.5, COL_L)
         text(img, "right", (x + w - 65, y + 22), 0.5, COL_R)
+
+    def _footer(self, img, x, y, w, mf, status):
+        """One status line under the plot: mode, fps, wrists, mic meter, key hints."""
+        yt = y + 21
+        mode_col = GREEN if status.get("speech") else YELLOW
+        text(img, status.get("mode", ""), (x + 15, yt), 0.5, mode_col)
+        fps = status.get("fps", 0)
+        text(img, f"{fps:4.1f} fps", (x + 200, yt), 0.5, GREEN if fps >= 25 else YELLOW)
+        text(img, f"wrists {100 * mf.both_frac:3.0f} %", (x + 300, yt), 0.5, GREY)
+        if "mic_db" in status:
+            db = status["mic_db"]
+            text(img, f"mic {db:4.0f} dB", (x + 425, yt), 0.5, GREY)
+            bar(img, x + 545, y + 10, 90, 12, (db + 80) / 80, GREEN)
+        if status.get("paused"):
+            text(img, "PAUSED", (x + 425, yt), 0.5, YELLOW)
+        keys = status.get("keys", "f full  m mode  d arms  s test")
+        (tw, _), _ = cv2.getTextSize(keys, FONT, 0.45, 1)
+        text(img, keys, (x + w - tw - 12, yt), 0.45, GREY)
 
     def _banner(self, img, t_now, px):
         H = img.shape[0]

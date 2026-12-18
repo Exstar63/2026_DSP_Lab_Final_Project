@@ -209,7 +209,8 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 | M3 ✅ | `code/ui.py`: score, combo, gesture status / reason, corr / BPM / amplitude bars, last-67 breakdown, band-passed wrist plot with 6/7 + hit markers, "67!" banner, mic meter | A | demo | |
 | M4 ✅ | (+ waves per "six seven", see update below) `code/fusion.py` + `code/scoring.py`: utterance ± 0.5 s window, hit / miss reasons / hint; 7 sub-scores (ranges in `config.py`); rhythm = stroke-period CV; sync = onset-to-wrist-top error vs a quarter period; combo multiplier | A | demo | tested with a stand-in /s/-burst detector on test67c_array: 11 × 67, scores 63–84 |
 | M5 ✅ | Keys: q quit, r reset, f fullscreen, m speech↔motion-only, d arms on/off, s fake speech event, space pause (replay), t → `det.record_templates()` | A | demo | |
-| M6 | One hit effect (flash / swirl warp) | A | nice | only if time |
+| M6 | One hit effect (flash / swirl warp) | A | nice | only if time (banner pop-in + border flash exist) |
+| M7 ✅ | Game mode (`code/game.py`, default in `app.py`): menu (1/2/3 = 15/30/60 s, Space start, top-5 board) → 3-2-1-GO → timed round (timer red ≤ 5 s) → TIME'S UP + 1.5 s grace for phrases started in time → results (score, 67s, best combo, avg waves, best 67, rank) → name entry → `data/leaderboard.json` (git-ignored). `--free` = old free play | A | demo | tested on replay with a 10 s round |
 | E1 | Record test set (both of us): 10 good 67s + distractors (hands together, one hand, random waving, speech only, motion only, wrong words) | A+B | report | `record_session.py --name <label>` |
 | E2 | `make_results.py`: the 6 experiments of §8 → `results/` + `metrics.txt` | A+B | report | Hands-vs-Pose + sync numbers already measured |
 | E3 | Skin-segmentation baseline (face mask + motion mask), offline only | A | report | optional, comparison only |
