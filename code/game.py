@@ -38,6 +38,14 @@ class Game:
     def duration(self):
         return C.GAME_DURATIONS_S[self.idx]
 
+    @staticmethod
+    def label(duration):
+        """'67/4 s' etc. for a round length (falls back to seconds)."""
+        for d, lab in zip(C.GAME_DURATIONS_S, C.GAME_LABELS):
+            if abs(d - duration) < 1e-6:
+                return lab
+        return f"{duration:g} s"
+
     @property
     def scoring(self):
         """Fusion runs (and may score) only in these states."""
@@ -134,7 +142,7 @@ class Game:
         self.saved_rank = 1 + same.index(rec)
 
     def top(self, duration, n=5):
-        b = [r for r in self.board if r.get("duration") == duration]
+        b = [r for r in self.board if abs(r.get("duration", -1) - duration) < 1e-6]
         return sorted(b, key=lambda r: -r["score"])[:n]
 
     def rank_if_saved(self):
@@ -174,13 +182,16 @@ class Game:
         x0, y0 = 20, 75
         shade(img, x0 - 10, y0 - 10, x0 + 400, y0 + 400, 0.6)
         text(img, "choose round length:", (x0, y0 + 25), 0.7, WHITE)
-        for i, d in enumerate(C.GAME_DURATIONS_S):
+        x = x0 + 5
+        for i, lab in enumerate(C.GAME_LABELS):            # laid out by measured width
             sel = i == self.idx
-            text(img, f"[{i + 1}] {d} s", (x0 + 10 + 130 * i, y0 + 65), 0.75 if sel else 0.6,
-                 YELLOW if sel else GREY, 2 if sel else 1)
+            sc, th = (0.65, 2) if sel else (0.55, 1)
+            s = f"[{i + 1}] {lab}"
+            text(img, s, (x, y0 + 65), sc, YELLOW if sel else GREY, th)
+            x += cv2.getTextSize(s, FONT, sc, th)[0][0] + 18
         text(img, "SPACE  to start", (x0, y0 + 115), 1.0, GREEN, 2)
         text(img, 'wave + shout "six seven"!', (x0, y0 + 150), 0.6, WHITE)
-        text(img, f"TOP 5  ({self.duration} s)", (x0, y0 + 200), 0.7, YELLOW)
+        text(img, f"TOP 5  ({self.label(self.duration)})", (x0, y0 + 200), 0.7, YELLOW)
         rows = self.top(self.duration)
         if not rows:
             text(img, "no scores yet", (x0 + 10, y0 + 232), 0.55, GREY)
@@ -199,10 +210,10 @@ class Game:
             text(img, s, (cx - tw // 2, y), sc, col, th)
         ctext("TIME'S UP!", 90, 1.4, YELLOW, 3)
         ctext(f"{st['score']}", 190, 3.0, WHITE, 5)
-        ctext(f"{st['n67']} x 67   best combo x{st['best_combo']}   {st['duration']} s", 240, 0.75, WHITE)
+        ctext(f"{st['n67']} x 67   best combo x{st['best_combo']}   {self.label(st['duration'])}", 240, 0.75, WHITE)
         ctext(f"avg {st['avg_waves']:.1f} waves per 67   best 67: {st['best_67']:.0f} pts", 275, 0.65, GREY)
         if self.saved_rank is None:
-            ctext(f"rank #{self.rank_if_saved()} on the {st['duration']} s board", 325, 0.7, GREEN)
+            ctext(f"rank #{self.rank_if_saved()} on the {self.label(st['duration'])} board", 325, 0.7, GREEN)
             ctext("type your name, Enter = save, Esc = skip", 365, 0.6, GREY)
             blink = "_" if int(time.time() * 2) % 2 == 0 else " "
             ctext(f"> {self.name}{blink}", 410, 1.0, YELLOW, 2)

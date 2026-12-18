@@ -141,7 +141,8 @@ def main():
     ap.add_argument("--fast", action="store_true", help="replay as fast as possible")
     ap.add_argument("--free", action="store_true", help="free play: no menu / timer, always scoring")
     ap.add_argument("--auto-start", action="store_true", help="start a round right away (testing)")
-    ap.add_argument("--duration", type=int, default=None, help="round length for --auto-start (s)")
+    ap.add_argument("--duration", type=int, default=None,
+                    help="round for --auto-start: 1 = 67/4 s, 2 = 67/2 s, 3 = 67 s")
     args = ap.parse_args()
 
     src = ReplaySource(args.replay, realtime=not args.fast) if args.replay else LiveSource(args.cam)
@@ -153,8 +154,8 @@ def main():
     fusion = Fusion(buf, scorer, motion_only=det is None)
     ui = UI()
     game = None if args.free else Game()
-    if game is not None and args.duration in C.GAME_DURATIONS_S:
-        game.idx = C.GAME_DURATIONS_S.index(args.duration)
+    if game is not None and args.duration in (1, 2, 3):
+        game.idx = args.duration - 1
     auto_started = False
 
     # ---- audio into the speech part ----

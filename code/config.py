@@ -145,8 +145,9 @@ KWS_CONTEXT_PROB = 0.5   # fraction of copies with another word right before / a
                          # (live, "six" and "seven" follow each other within ~0.1 s)
 
 # ---- game (start screen, timed rounds, leaderboard) ----
-GAME_DURATIONS_S = (15, 30, 60)  # round lengths, chosen with keys 1 / 2 / 3
-GAME_DEFAULT_IDX = 1     # 30 s
+GAME_DURATIONS_S = (67 / 4, 67 / 2, 67.0)  # round lengths (16.75 / 33.5 / 67 s), keys 1 / 2 / 3
+GAME_LABELS = ("67/4 s", "67/2 s", "67 s")  # how they are shown
+GAME_DEFAULT_IDX = 1     # 67/2 s
 GAME_COUNTDOWN_S = 3.0   # 3-2-1 before the round
 GAME_GRACE_S = 1.5       # after time's up: still accept phrases that started before the end
 LEADERBOARD = "data/leaderboard.json"   # relative to the project root
