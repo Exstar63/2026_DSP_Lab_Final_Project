@@ -43,11 +43,21 @@ def period_cv(mf):
     return float(np.std(d) / np.mean(d))
 
 
+def waves_score(w):
+    """Hand periods per "six seven" -> 0..100, piecewise linear through
+    config.WAVES_POINTS (1.5 -> 40, 2 -> 70, 3+ -> 100), from 0 at 0 waves."""
+    if not np.isfinite(w):
+        return np.nan
+    xs = [0.0] + [x for x, _ in C.WAVES_POINTS]
+    ys = [0.0] + [y for _, y in C.WAVES_POINTS]
+    return float(np.interp(w, xs, ys))
+
+
 def score_parts(mf, ev=None):
     """Sub-scores 0..100 (NaN = not available)."""
     p = {}
     p["antiphase"] = 100 * _lin(-mf.corr, -C.CORR_PASS, -C.CORR_PERFECT)
-    p["speed"] = 30 + 70 * _lin(mf.f0, *C.SPEED_RANGE_HZ)
+    p["waves"] = waves_score(mf.waves)
     p["amplitude"] = 100 * _lin(mf.amp, *C.AMP_RANGE)
     p["rhythm"] = 100 * (1 - _lin(period_cv(mf), *C.PERIOD_CV_RANGE))
     p["pronunciation"] = np.nan
@@ -91,7 +101,7 @@ class Scorer:
         self.count += 1
         self.t_last = t
         r = ScoreResult(t=t, total=total, points=pts, combo=self.combo, parts=parts,
-                        motion_only=ev is None)
+                        motion_only=ev is None, waves=mf.waves)
         self.history.append(r)
         return r
 

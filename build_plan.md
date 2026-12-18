@@ -190,7 +190,7 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 | M1 ✅ | `MotionBuffer` → `MotionFeatures` every 0.25 s (`code/motion.py`) | A | demo | 92–100 % windows pass on 4 real takes; distractors fail with the right reason; < 1.3 ms/frame |
 | M2 ✅ | `code/app.py`: live (w300) or `--replay <session>`; audio → speech plug-in; `--motion-only`; `--headless --out x.mp4 --fast`; logs every outcome to `data/app_logs/*.jsonl` | A | demo | replay of a 15 s take runs in real time on the VM CPU incl. Pose + UI |
 | M3 ✅ | `code/ui.py`: score, combo, gesture status / reason, corr / BPM / amplitude bars, last-67 breakdown, band-passed wrist plot with 6/7 + hit markers, "67!" banner, mic meter | A | demo | |
-| M4 ✅ | `code/fusion.py` + `code/scoring.py`: utterance ± 0.5 s window, hit / miss reasons / hint; 7 sub-scores (ranges in `config.py`); rhythm = stroke-period CV; sync = onset-to-wrist-top error vs a quarter period; combo multiplier | A | demo | tested with a stand-in /s/-burst detector on test67c_array: 11 × 67, scores 63–84 |
+| M4 ✅ | (+ waves per "six seven", see update below) `code/fusion.py` + `code/scoring.py`: utterance ± 0.5 s window, hit / miss reasons / hint; 7 sub-scores (ranges in `config.py`); rhythm = stroke-period CV; sync = onset-to-wrist-top error vs a quarter period; combo multiplier | A | demo | tested with a stand-in /s/-burst detector on test67c_array: 11 × 67, scores 63–84 |
 | M5 ✅ | Keys: q quit, r reset, f fullscreen, m speech↔motion-only, d arms on/off, s fake speech event, space pause (replay), t → `det.record_templates()` | A | demo | |
 | M6 | One hit effect (flash / swirl warp) | A | nice | only if time |
 | E1 | Record test set (both of us): 10 good 67s + distractors (hands together, one hand, random waving, speech only, motion only, wrong words) | A+B | report | `record_session.py --name <label>` |
@@ -199,6 +199,13 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 | D1 | Rehearsal with background noise, code freeze Sun 22:00, tag `demo-v1`, backup video | A+B | demo | bring the w300; run `check_sync.py` once on site |
 | R1 | Final report ≤ 8 pages (eeclass final format — file still needed in `final/`) | A+B | 12/24 | rewrite proposal sections into results |
 | R2 | 5-min video (.mp4 < 60 MB, 720p30) | A+B | 12/24 | record demo footage during rehearsal |
+
+### Update 12/18 evening
+- **Waves per "six seven"** (M4b ✅): hand periods counted from the instantaneous phase of yL − yR (Hilbert transform, `motion.wave_cycles`) over one speech cycle (previous "six" → this "six", ≤ 2 s; first of a chain: 1 s around the utterance). **Pass ≥ 1.5**, score 1.5 → 40, 2 → 70, 3+ → 100 ("BEST!"); replaces the plain Hz speed score. Natural pace in our takes: 1.6–1.8.
+- **Speech part merged** (B, commit 0519552). `code/speech_plugin.py` (A) adapts `SpeechWorker` to the app: the app's mic / replay audio → `FeedStream.read_new()` → worker → `poll()`. `speech.py` unchanged. No templates in `data/templates` → app says so and runs motion-only.
+- End-to-end replay test (temporary templates cut from the w300 take, tested on the laptop-array take): 6 × 67, 1 rejected for 1.49 waves, 1 "wrong words", hints in the pause.
+- **For B — continuous chanting:** the VAD merges ~1.5 phrases into one segment (0.8–1.5 s) when "six seven" is repeated without pauses → one event per ~1.3 s instead of per phrase, missed phrases, waves too high (2.0–2.7 instead of ~1.7). Suggest splitting segments at each "six" onset (fricative run after a gap) or keyword-spotting the template inside longer segments.
+- `config.py` merge conflict (fusion/scoring block vs speech block) resolved by keeping both.
 
 ### Interfaces (in `code/events.py`)
 ```python

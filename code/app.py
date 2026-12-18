@@ -9,15 +9,16 @@ Keys: q/Esc quit, r reset score, f fullscreen, m speech <-> motion-only, d skele
       s fake "six seven" event (test fusion without speech), space pause (replay),
       t record speech templates (if the speech part provides it).
 
-Speech plug-in (build_plan.md section 10): if code/speech.py exists and defines
+Speech plug-in (build_plan.md section 10): code/speech_plugin.py wraps the speech part
+(speech.py: SpeechWorker + Recognizer, templates in data/templates) as
     class SpeechDetector:
         def __init__(self, fs): ...
         def feed(self, samples, t_first): ...   # called from the audio callback: only queue!
         def poll(self) -> list[SpeechEvent]: ...   # called every frame, returns new events
         def close(self): ...                        # optional
         def record_templates(self): ...             # optional, key 't'
-the app feeds it the microphone and fuses its events with the motion. Without it the
-app runs in motion-only mode.
+the app feeds it the microphone and fuses its events with the motion. Without the
+speech part or without templates the app runs in motion-only mode.
 """
 import argparse, json, os, sys, time
 from datetime import datetime
@@ -113,11 +114,12 @@ class ReplaySource:
 
 
 def load_speech():
-    """The speech part, if it exists (code/speech.py); otherwise None."""
+    """The speech part through speech_plugin.SpeechDetector; None if unavailable."""
     try:
-        import speech
-        return speech.SpeechDetector(fs=C.AUDIO_FS)
-    except ImportError:
+        from speech_plugin import SpeechDetector
+        return SpeechDetector(fs=C.AUDIO_FS)
+    except ImportError as e:
+        print(f"speech part not found ({e}) -> motion-only mode")
         return None
     except Exception as e:                              # speech present but broken: keep going
         print(f"WARNING: speech part failed to start ({e!r}) -> motion-only mode")
@@ -202,9 +204,11 @@ def main():
                 rec = dict(kind=o.kind, t=o.t, text=o.text)
                 if o.result is not None:
                     rec.update(total=o.result.total, points=o.result.points, combo=o.result.combo,
+                           waves=None if not np.isfinite(o.result.waves) else o.result.waves,
                                motion_only=o.result.motion_only,
                                parts={k: (None if not np.isfinite(v) else v) for k, v in o.result.parts.items()})
-                    print(f"[{now:8.2f}] 67! {o.result.total:5.1f} -> +{o.result.points} (combo {o.result.combo})")
+                    print(f"[{now:8.2f}] 67! {o.result.waves:.1f} waves, {o.result.total:5.1f} -> "
+                          f"+{o.result.points} (combo {o.result.combo})")
                 else:
                     print(f"[{now:8.2f}] {o.kind}: {o.text}")
                 if o.motion is not None:

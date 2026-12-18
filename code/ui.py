@@ -12,7 +12,7 @@ FONT = cv2.FONT_HERSHEY_DUPLEX
 COL_L = (255, 140, 30)      # left wrist (BGR, blue-ish)
 COL_R = (30, 140, 255)      # right wrist (orange)
 GREEN, RED, WHITE, GREY, YELLOW = (60, 220, 60), (60, 60, 240), (255, 255, 255), (160, 160, 160), (0, 230, 255)
-PART_NAMES = dict(antiphase="anti-phase", speed="speed", amplitude="amplitude", rhythm="rhythm",
+PART_NAMES = dict(antiphase="anti-phase", waves="waves / 67", amplitude="amplitude", rhythm="rhythm",
                   pronunciation="pronunciation", energy="energy", sync="voice-hand sync")
 
 
@@ -109,7 +109,8 @@ class UI:
         y = 478
         if scorer.history:
             r = scorer.history[-1]
-            text(img, f"last 67: {r.total:.0f} pts", (x0, y), 0.55, YELLOW)
+            wv = f",  {r.waves:.1f} waves" if np.isfinite(r.waves) else ""
+            text(img, f"last 67: {r.total:.0f} pts{wv}", (x0, y), 0.55, YELLOW)
             y += 22
             for k, v in r.parts.items():
                 if np.isfinite(v):
@@ -168,7 +169,10 @@ class UI:
                 s = 2.6 + 1.0 * max(0.0, 0.25 - age) * 4        # pop-in
                 (tw, th), _ = cv2.getTextSize("67!", FONT, s, 7)
                 text(img, "67!", (cx - tw // 2, 70 + th), s, YELLOW, 7)
-                sub = f"{r.total:.0f} pts" + (f"  x{r.combo} combo -> +{r.points}" if r.combo > 1 else "")
+                wv = r.waves if np.isfinite(r.waves) else 0
+                tag = "  BEST!" if wv >= 3 else ("  good" if wv >= 2 else "")
+                sub = (f"{wv:.1f} waves{tag}   {r.total:.0f} pts"
+                       + (f"  x{r.combo} -> +{r.points}" if r.combo > 1 else ""))
                 (tw, _), _ = cv2.getTextSize(sub, FONT, 0.9, 2)
                 text(img, sub, (cx - tw // 2, 70 + th + 40), 0.9, WHITE, 2)
                 if age < 0.15:                                 # flash the border

@@ -51,4 +51,5 @@ class ScoreResult:
     points: int                  # points added (total x combo multiplier)
     combo: int                   # combo count after this hit
     parts: dict = field(default_factory=dict)  # sub-scores 0..100 by name
+    waves: float = np.nan        # hand periods per "six seven"
     motion_only: bool = False    # True if scored without a speech event
