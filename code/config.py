@@ -50,3 +50,33 @@ NFFT_MOTION = 512        # zero-padded FFT length -> 30/512 = 0.06 Hz bins
 CORR_PASS = -0.6         # corr(yL, yR) must be below this for a 67
 F0_RANGE_HZ = (1.5, 5.0) # valid waving frequency range
 AMP_MIN = 0.15           # min RMS of filtered motion, in shoulder widths (tune)
+
+# ---- speech: features (MFCC, ported from Lab 9) ----
+FRAME_LEN_S = 0.025      # 25 ms frame (400 samples at 16 kHz)
+FRAME_HOP_S = 0.010      # 10 ms hop (160 samples)
+NFFT_SPEECH = 512        # FFT length per frame
+PRE_EMPH = 0.95          # pre-emphasis coefficient (same as Lab 9)
+N_MEL = 26               # Mel filter banks
+N_MFCC = 13              # cepstral coefficients kept (c0 included, CMVN removes level)
+MEL_FMIN = 60.0          # Hz, skip DC / mains hum
+MEL_FMAX = 8000.0        # Hz (= fs/2)
+USE_CMVN = True          # cepstral mean/variance normalisation per utterance
+
+# ---- speech: voice activity detection ----
+VAD_NOISE_S = 1.0        # first 1 s of a stream = noise floor estimate
+VAD_ON_DB = 10.0         # frame is speech if energy > noise floor + this
+VAD_ZCR_DB = 3.0         # ...or a high-ZCR (fricative /s/) frame above floor + this
+VAD_ZCR_MIN = 0.25       # zero crossings per sample that count as a fricative
+VAD_HANGOVER_S = 0.20    # speech ends after this much silence
+VAD_PAD_S = 0.05         # extra audio kept before / after a segment
+SEG_MIN_S = 0.30         # shorter segments are dropped (clicks, coughs)
+SEG_MAX_S = 1.50         # longer speech is split at the quietest frame
+VAD_FLOOR_ALPHA = 0.995  # slow update of the noise floor during silence (live)
+
+# ---- speech: DTW template matching ----
+DTW_BAND = 0.25          # Sakoe-Chiba band, fraction of the longer sequence
+DTW_THRESHOLD = 3.5      # hit if (path-normalised) distance < this -> tune with tools/speech_eval.py
+DTW_REJECT_NEG = True    # also require: nearest template is a "six seven", not a negative word
+POS_LABEL = "six_seven"  # template label of the target phrase
+NEG_LABELS = ("sixty", "seventy", "seven_six", "six", "seven", "talk")
+SPEECH_POLL_S = 0.05     # worker checks for finished segments every 50 ms
