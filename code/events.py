@@ -34,6 +34,7 @@ class MotionFeatures:
     both_frac: float = 0.0       # fraction of frames with both wrists found
     peaksL: np.ndarray = field(default_factory=lambda: np.zeros(0))  # times of wrist tops (s)
     peaksR: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    waves: float = np.nan        # hand periods per "six seven" (set by fusion)
     ok: bool = False             # all gesture checks pass
     reason: str = ""             # first failed check (for the UI), "" if ok
 

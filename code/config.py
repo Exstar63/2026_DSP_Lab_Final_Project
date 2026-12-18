@@ -59,10 +59,15 @@ MOTION_ONLY_PERIOD_S = 2.0  # motion-only mode: at most one 67 per this many sec
 HINT_AFTER_S = 3.0       # gesture ok this long without a speech hit -> "say six seven!"
 
 # ---- scoring (each part 0..100; total = weighted mean of the parts available) ----
-SCORE_WEIGHTS = dict(antiphase=0.25, speed=0.15, amplitude=0.15, rhythm=0.10,
+SCORE_WEIGHTS = dict(antiphase=0.20, waves=0.20, amplitude=0.15, rhythm=0.10,
                      pronunciation=0.15, energy=0.05, sync=0.15)
 CORR_PERFECT = -0.95     # corr at which the anti-phase score reaches 100
-SPEED_RANGE_HZ = (1.2, 3.0)  # f0 -> speed score 30..100 (faster = better)
+# waves per "six seven": hand periods counted from the instantaneous phase of yL - yR
+# over one speech cycle ("six" -> next "six"; our natural pace: 1.6-1.8 periods)
+WAVES_PASS = 1.5         # fewer waves than this per "six seven" -> no 67
+WAVES_POINTS = ((1.5, 40.0), (2.0, 70.0), (3.0, 100.0))  # (waves, score) breakpoints
+CYCLE_MAX_S = 2.0        # previous "six" further back than this -> no chain, use default
+CYCLE_DEFAULT_S = 1.0    # counting window for the first "six seven" of a chain (s)
 AMP_RANGE = (0.15, 0.7)  # RMS amplitude (shoulder widths) -> 0..100
 PERIOD_CV_RANGE = (0.03, 0.20)  # stroke-period variation (std/mean) -> 100..0 (our takes: 0.03-0.09)
 # (spectral peak/mean saturates at ~7.5 for a pure sine in a 2-3 s window, so it is not used)
@@ -71,3 +76,33 @@ LEVEL_RANGE_DB = (-40.0, -10.0)   # utterance level -> 0..100
 COMBO_GAP_S = 4.0        # next 67 within this time keeps the combo
 COMBO_STEP = 0.25        # multiplier = 1 + COMBO_STEP * (combo - 1), capped
 COMBO_MAX_MULT = 3.0
+
+# ---- speech: features (MFCC, ported from Lab 9) ----
+FRAME_LEN_S = 0.025      # 25 ms frame (400 samples at 16 kHz)
+FRAME_HOP_S = 0.010      # 10 ms hop (160 samples)
+NFFT_SPEECH = 512        # FFT length per frame
+PRE_EMPH = 0.95          # pre-emphasis coefficient (same as Lab 9)
+N_MEL = 26               # Mel filter banks
+N_MFCC = 13              # cepstral coefficients kept (c0 included, CMVN removes level)
+MEL_FMIN = 60.0          # Hz, skip DC / mains hum
+MEL_FMAX = 8000.0        # Hz (= fs/2)
+USE_CMVN = True          # cepstral mean/variance normalisation per utterance
+
+# ---- speech: voice activity detection ----
+VAD_NOISE_S = 1.0        # first 1 s of a stream = noise floor estimate
+VAD_ON_DB = 10.0         # frame is speech if energy > noise floor + this
+VAD_ZCR_DB = 3.0         # ...or a high-ZCR (fricative /s/) frame above floor + this
+VAD_ZCR_MIN = 0.25       # zero crossings per sample that count as a fricative
+VAD_HANGOVER_S = 0.20    # speech ends after this much silence
+VAD_PAD_S = 0.05         # extra audio kept before / after a segment
+SEG_MIN_S = 0.30         # shorter segments are dropped (clicks, coughs)
+SEG_MAX_S = 1.50         # longer speech is split at the quietest frame
+VAD_FLOOR_ALPHA = 0.995  # slow update of the noise floor during silence (live)
+
+# ---- speech: DTW template matching ----
+DTW_BAND = 0.25          # Sakoe-Chiba band, fraction of the longer sequence
+DTW_THRESHOLD = 3.5      # hit if (path-normalised) distance < this -> tune with tools/speech_eval.py
+DTW_REJECT_NEG = True    # also require: nearest template is a "six seven", not a negative word
+POS_LABEL = "six_seven"  # template label of the target phrase
+NEG_LABELS = ("sixty", "seventy", "seven_six", "six", "seven", "talk")
+SPEECH_POLL_S = 0.05     # worker checks for finished segments every 50 ms

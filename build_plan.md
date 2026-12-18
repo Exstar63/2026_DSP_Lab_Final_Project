@@ -87,7 +87,8 @@ final/
     record_session.py # video.mp4 + frames.csv + track_pose.csv + audio.wav + meta.json; --mic, --list-mics
     track_offline.py  # run pose / hands / pose --no-smooth on a session's video
     plot_session.py   # heights, filtered, sliding corr (+ --compare tracker), spectrogram
-    record_templates.py  label_onsets.py
+    record_templates.py  label_onsets.py   # speech templates + onset labels
+    speech_eval.py  speech_live.py        # threshold ROC / session events; live hit printout
     make_results.py   # all report figures + metrics.txt from data/test
   data/templates/  data/test/   (git-ignore large files)
   results/
@@ -155,6 +156,25 @@ Interface agreed up front: `SpeechEvent(t0, t1, t_six, t_seven, dist, hit)` and 
 - Tracking: **MediaPipe Pose** wrists (`code/pose.py`), shoulder-width scale; Hands kept for comparison
 - Motion DSP functions (`code/motion.py`): resample on timestamps, zero-phase band-pass, corr, f0 (zero-pad + parabolic), sliding corr — validated offline (corr −0.94…−0.96, 100 % windows pass on 4 real takes)
 - Recorder / offline tracker / plots / A-V sync check (`tools/`); webcam delay 60 ms corrected
+
+### Done (speech side, 12/18 night) — code written and tested offline on synthetic data; needs real templates
+- `code/mfcc.py` (Lab 9 port: pre-emphasis 0.95, 25 ms Hamming / 10 ms hop, 512-pt FFT, 26 Mel 60–8000 Hz, 13 MFCC + CMVN; `config.USE_CMVN` switch for exp. 2)
+- `code/vad.py` `StreamingVAD`: 10 ms energy + ZCR, floor = median of first 1 s (+ slow update in silence), speech if > floor + 10 dB or (ZCR > 0.25 and > floor + 3 dB), hangover 200 ms, pad 50 ms, 0.3–1.5 s (longer speech split at the quietest frame of the second half → "six seven six seven" gives one segment per phrase). Same class live (block by block) and offline (`vad.segments`) → identical segments
+- `code/dtw.py`: steps (1,0)/(0,1)/(1,1), Sakoe-Chiba 25 %, cost / path length, backtracked path, `map_frame()` for onsets. ~4 ms per template pair
+- `code/speech.py`: `load_templates()`, `Recognizer.recognize()` → `SpeechEvent(t0, t1, t_six, t_seven, dist, hit, dist_neg, best, level_db, pitch_st)`; hit = nearest six_seven distance < `DTW_THRESHOLD` **and** nearer than every negative template; onsets = labelled template onsets mapped through the DTW path of the 3 nearest six_seven templates (median). `detect_events()` offline, `SpeechWorker` thread live
+- `code/audio_stream.py` `AudioStream`: sounddevice ring buffer, `read_new()` → (samples, perf_counter time of the first one; ADC time if the driver gives it, else callback − block − latency)
+- Tools: `record_templates.py` (S1), `label_onsets.py` (S2), `speech_eval.py` (S7: leave-one-out ROC → suggested threshold; `--cross-speaker`, `--no-cmvn`; `--session <folder>` → events + `plot_speech.png`), `speech_live.py` (prints live hits, distances, lag)
+- Use in `app.py` (A):
+  ```python
+  from audio_stream import AudioStream
+  from speech import SpeechWorker
+  stream = AudioStream().start(); speech = SpeechWorker(stream); speech.start()
+  ...  # every frame:
+  for ev in speech.get_events():          # SpeechEvent, times on perf_counter
+      if ev.hit: fusion.on_speech(ev)     # motion window [ev.t0 - 0.5, ev.t1 + 0.5]
+  # key 't': run record_templates.py, then speech.reload_templates()
+  ```
+- To do with the mic (B, Sat morning): `record_templates.py --speaker <name>` for both of us → `label_onsets.py` → `speech_eval.py` → copy the suggested threshold into `config.DTW_THRESHOLD` (placeholder 3.5) → `speech_live.py` check. Check the w300 tone comb in `plot_speech.png`; if it hurts, raise `MEL_FMIN` / add a notch
 
 ### Remaining
 

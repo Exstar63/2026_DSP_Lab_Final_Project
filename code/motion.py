@@ -152,6 +152,32 @@ def analyse_window(t, yL, yR, scale, t0, t1, sos=None):
     return mf
 
 
+def wave_cycles(t, yL, yR, scale, t0, t1, sos=None, context_s=1.5):
+    """Number of hand periods between t0 and t1 (fractional, e.g. 1.7).
+
+    The 67 motion is the difference signal d = yL - yR (anti-phase hands add up in d).
+    After the zero-phase band-pass, the analytic signal d + j*H{d} (Hilbert transform)
+    gives the instantaneous phase; one full hand period = 2*pi of phase, so
+        cycles = (phase(t1) - phase(t0)) / (2*pi).
+    The analysis runs on [t0 - context_s, t1 + context_s] (where available) so the
+    filter and Hilbert edge effects stay outside the counted interval."""
+    sos = bandpass_sos() if sos is None else sos
+    m = (t >= t0 - context_s) & (t <= t1 + context_s)
+    if m.sum() < 10:
+        return np.nan
+    sc = scale if np.isfinite(scale) and scale > 0 else 1.0
+    ta, tb = t[m][0], t[m][-1]
+    tu, a = resample_uniform(t[m], yL[m] / sc, t0=ta, t1=tb)
+    _, b = resample_uniform(t[m], yR[m] / sc, t0=ta, t1=tb)
+    n = min(len(a), len(b))
+    if n < 10 or tu[0] > t0 or tu[n - 1] < t1:      # counted interval not fully covered
+        return np.nan
+    d = bandpass_zero_phase(a[:n], sos) - bandpass_zero_phase(b[:n], sos)
+    ph = np.unwrap(np.angle(signal.hilbert(d)))      # instantaneous phase (rad)
+    c = (np.interp(t1, tu[:n], ph) - np.interp(t0, tu[:n], ph)) / (2 * np.pi)
+    return float(abs(c))                             # sign only depends on which hand leads
+
+
 class MotionBuffer:
     """Live history of tracker observations + windowed analysis.
 
@@ -190,6 +216,11 @@ class MotionBuffer:
     def analyse(self, t0, t1):
         t, yL, yR, scale = self.arrays()
         return analyse_window(t, yL, yR, scale, t0, t1, self.sos)
+
+    def cycles(self, t0, t1):
+        """Hand periods between t0 and t1 (see wave_cycles)."""
+        t, yL, yR, scale = self.arrays()
+        return wave_cycles(t, yL, yR, scale, t0, t1, self.sos)
 
     def latest(self):
         """Analysis of the last window; recomputed once per hop."""
