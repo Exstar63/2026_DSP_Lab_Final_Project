@@ -63,6 +63,8 @@ class PhraseTracker:
         self.prev = {w: (None, 0.0) for w in self.ci}  # previous (t, p) per class
         self.sixes = []                   # unpaired "six" words: (t_on, p_max)
         self.last_pair_t7 = -np.inf
+        self.last_seven_end = -np.inf     # end of the last "seven" run (chant context)
+        self.levels = []                  # recent 10 ms frame levels (dB) -> room-noise floor
 
     # ---- words from runs ----
     def _update_runs(self, t, p):
@@ -84,10 +86,21 @@ class PhraseTracker:
                 n_min = C.KWS_RUN_MIN_N.get(w, 2) if isinstance(C.KWS_RUN_MIN_N, dict) else C.KWS_RUN_MIN_N
                 strong1 = r[3] == 1 and r[2] >= getattr(C, "KWS_SINGLE_P", 2.0)
                 if (r[3] >= n_min or strong1) and r[2] >= self.word_th:
-                    words.append((w, r[0] + C.KWS_EDGE_OFFSET.get(w, 0.0), r[1], r[2]))
+                    off = C.KWS_EDGE_OFFSET.get(w, 0.0)
+                    if w == "six" and r[0] - self.last_seven_end > C.KWS_CHAIN_S:
+                        off = C.KWS_SIX_ISOLATED_OFFSET          # "six" after silence
+                    words.append((w, r[0] + off, r[1], r[2]))
+                    if w == "seven":                     # only real words count as chant
+                        self.last_seven_end = r[1]
                 self.run[w] = None
             self.prev[w] = (t, pi)
         return words
+
+    def _floor(self):
+        """Room-noise floor: 10th percentile of the last ~10 s of 10 ms frame levels
+        (frames, not 0.8 s windows: in a continuous chant every window holds speech,
+        but the short gaps between words still reach the room level)."""
+        return float(np.percentile(self.levels, 10)) if len(self.levels) >= 100 else -np.inf
 
     def _event(self, t6, t7, p, hit, label):
         from events import SpeechEvent
@@ -98,11 +111,26 @@ class PhraseTracker:
             x = self.audio_of(t0, t1)
             if x is not None and len(x) > 0:
                 level = float(20 * np.log10(np.sqrt(np.mean(np.square(x))) + 1e-9))
+        # a lone word not clearly louder than the room is the classifier hearing a word in
+        # the noise (w300 hum, clothes): seen as lone "six" at -44..-46 dB in a silent take.
+        # Only non-hit events are gated (they only show "wrong words"); pairs are robust.
+        if not hit and np.isfinite(level) and level < self._floor() + C.KWS_MIN_SNR_DB:
+            return None
         return SpeechEvent(t0=float(t0), t1=float(t1), t_six=float(t6), t_seven=float(t7),
                            dist=float(1 - p), hit=hit, level_db=level, label=label)
 
+    def _ev(self, *a):
+        e = self._event(*a)
+        return [e] if e is not None else []
+
     def push(self, t, p):
         out = []
+        if self.audio_of is not None:                    # newest audio -> 10 ms frame levels
+            x = self.audio_of(t + 0.4 - C.KWS_STREAM_HOP_S, t + 0.4)
+            if x is not None and len(x) >= 160:
+                fr = np.asarray(x[:len(x) // 160 * 160]).reshape(-1, 160)
+                self.levels += list(10 * np.log10(np.mean(fr ** 2, axis=1) + 1e-12))
+                self.levels = self.levels[-1000:]
         for w, t_on, t_end, pmax in self._update_runs(t, p):
             if w == "six":
                 self.sixes.append((t_on, pmax))
@@ -113,19 +141,19 @@ class PhraseTracker:
                     s = cand[-1]                                   # latest "six" before it
                     for old in self.sixes:                         # older unpaired sixes: misses
                         if old[0] < s[0]:
-                            out.append(self._event(old[0], np.nan, old[1], False, "six without seven"))
+                            out.extend(self._ev(old[0], np.nan, old[1], False, "six without seven"))
                     self.sixes = [x for x in self.sixes if x[0] > s[0]]
                     self.last_pair_t7 = t_on
-                    out.append(self._event(s[0], t_on, min(s[1], pmax), True,
+                    out.extend(self._ev(s[0], t_on, min(s[1], pmax), True,
                                            f"kws six {s[1]:.2f} seven {pmax:.2f}"))
                 else:
-                    out.append(self._event(np.nan, t_on, pmax, False, "seven without six"))
+                    out.extend(self._ev(np.nan, t_on, pmax, False, "seven without six"))
             elif w == "other" and t_end - t_on >= C.KWS_OTHER_MIN_S:
-                out.append(self._event(t_on, np.nan, pmax, False, "other words"))
+                out.extend(self._ev(t_on, np.nan, pmax, False, "other words"))
         # a "six" that waited too long for its "seven"
         stale = [s for s in self.sixes if t - s[0] > C.KWS_UNPAIRED_S]
         for s in stale:
-            out.append(self._event(s[0], np.nan, s[1], False, "six without seven"))
+            out.extend(self._ev(s[0], np.nan, s[1], False, "six without seven"))
         self.sixes = [s for s in self.sixes if s not in stale]
         return out
 

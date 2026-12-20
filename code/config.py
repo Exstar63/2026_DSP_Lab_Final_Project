@@ -73,8 +73,10 @@ NONHIT_NEAR_S = 1.5      # a non-phrase event (lone "six" / "seven") within this
                          # wrong words -> not shown (it waits this long to know)
 
 # ---- scoring (each part 0..100; total = weighted mean of the parts available) ----
-SCORE_WEIGHTS = dict(antiphase=0.20, waves=0.20, amplitude=0.15, rhythm=0.10,
-                     pronunciation=0.15, energy=0.05, sync=0.15)
+SCORE_WEIGHTS = dict(antiphase=0.20, waves=0.25, amplitude=0.15, rhythm=0.10,
+                     pronunciation=0.15, energy=0.10, sync=0.05)
+# (12/20 calibration on distractor takes: sync hardly separated good from off-beat speech
+#  (43-49 vs 39) -> word-onset error +-60 ms vs a quarter period of ~100 ms; weight 0.15 -> 0.05)
 CORR_PERFECT = -0.95     # corr at which the anti-phase score reaches 100
 # waves per "six seven": hand periods counted from the instantaneous phase of yL - yR
 # over one speech cycle ("six" -> next "six"; our natural pace: 1.6-1.8 periods)
@@ -89,7 +91,8 @@ PERIOD_CV_RANGE = (0.03, 0.20)  # stroke-period variation (std/mean) -> 100..0 (
 # (spectral peak/mean saturates at ~7.5 for a pure sine in a 2-3 s window, so it is not used)
 SPEECH_DIST_RANGE = (0.05, 0.40)  # (perfect, threshold) distance -> 100..0 pronunciation points;
                                   # overwritten by speech.make_recognizer() for the method in use
-LEVEL_RANGE_DB = (-40.0, -10.0)   # utterance level -> 0..100
+LEVEL_RANGE_DB = (-42.0, -26.0)   # utterance level -> 0..100 (w300: normal speech -36..-34 dB,
+                                  # loudest phrases -31 dB; old -40..-10 gave everyone 9-29)
 COMBO_GAP_S = 4.0        # next 67 within this time keeps the combo
 COMBO_STEP = 0.25        # multiplier = 1 + COMBO_STEP * (combo - 1), capped
 COMBO_MAX_MULT = 3.0
@@ -178,6 +181,12 @@ KWS_RUN_MIN_N = 2        # ... at least this many windows long (0.1 s at 0.05 s 
                          # ... whose peak is >= KWS_WORD_TH
 KWS_EDGE_OFFSET = {"six": 0.03, "seven": -0.12}  # rising edge -> word onset (s), measured
                          # on our chant takes against the /s/ hiss onsets (0.05 s steps)
+KWS_SIX_ISOLATED_OFFSET = 0.19  # a "six" after silence (no "seven" ended in the last
+                         # KWS_CHAIN_S): p(six) already rises when the word enters the 0.8 s
+                         # window -> edge ~0.19 s early (11 hand-labelled templates); in a chant
+                         # the previous "seven" fills the window and the chant offset applies
+KWS_CHAIN_S = 0.4
+KWS_MIN_SNR_DB = 6.0     # speech events must be this much louder than the room-noise floor
 KWS_PAIR_GAP_S = (0.05, 0.65)  # "seven" onset this long after "six" onset -> one phrase.
                          # Max: a lone "six" gave a false "seven" 0.71-0.78 s later (its "-ks"
                          # tail at the window edge); 0.80 -> 0.65 removed those (lone six 2/3

@@ -326,7 +326,9 @@ def main():
         if args.out:
             if writer is None:
                 h, w = view.shape[:2]
-                writer = cv2.VideoWriter(args.out, cv2.VideoWriter_fourcc(*"mp4v"), C.CAM_FPS, (w, h))
+                # replay: write at the recording's real frame rate so the clip is not sped up
+                out_fps = src.meta.get("fps_measured", C.CAM_FPS) if args.replay else C.CAM_FPS
+                writer = cv2.VideoWriter(args.out, cv2.VideoWriter_fourcc(*"mp4v"), out_fps, (w, h))
             writer.write(view)
         if args.headless:
             continue
