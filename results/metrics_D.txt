@@ -1,0 +1,8 @@
+== D  word onsets vs hand labels (TA extension 1), 11 hand-labelled templates
+  11 templates; error = detected - hand label (ms), mean +/- std, [found]
+    streaming KWS edge       six: -101 +/- 88 [11]   seven: -36 +/- 117 [11]
+    KWS + /s/-vowel rule     six: +11 +/- 59 [11]   seven: -50 +/- 161 [11]
+    hiss (energy 4-8 kHz)    six: -10 +/- 52 [10]   seven: -57 +/- 171 [10]
+  -> results/D_onsets_vs_hand_labels.png
+
+(make_results D: 1 s)

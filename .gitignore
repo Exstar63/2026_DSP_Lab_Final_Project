@@ -24,3 +24,4 @@ data/leaderboard.json
 !data/templates/**/*.wav
 !data/noise/*.wav
 data/*
+results/*.pdf

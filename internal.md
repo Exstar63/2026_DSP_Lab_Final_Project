@@ -247,3 +247,7 @@ Mic (16 kHz)   ──► VAD 切段 ──► MFCC ──► DTW 比對 "six sev
   改成串流視窗每 **0.05 s**（`KWS_STREAM_HOP_S`，原本 VAD 流程和訓練仍用 0.1 s）、onset 偏移 six +0.03 / seven −0.12：
   重播 full_fix **40 × 67（combo 40 不斷）**、live1 38、good67 14、拍手 0；樣板 11/11；負樣本（sixty / seventy / seven six / talk）0 假 hit，
   單獨 "seven" 2/3 會被當成句子（少見，接受）。CPU ~10 ms / 每秒音訊。
+- 12/20 17:40 實驗：`tools/make_results.py`（A–G，~8 s，results/*.png + metrics.txt）、`tools/render_clip.py`（重播 + 原聲 → H.264 影片）。
+  G（干擾錄音）：雙手同步 / 只講 / 小動作 / 只揮手 → 0 × 67 且原因正確；講錯字 12 個被標出、2 個算成 67（"seven six" 連續講本身就含 "six seven"）。
+  修正：只揮手不講話時，房間噪音（−44…−46 dB）被聽成單獨 "six" → 出現假的 "wrong words"；非句子事件需比房間噪音底（10 ms frame 的第 10 百分位）大 6 dB（`KWS_MIN_SNR_DB`）→ 6 → 0，句子數不變。
+  分數校正：energy 範圍改 −42…−26 dB（w300 一般講話 −36…−34 dB）；sync 幾乎分不出準拍 / 不準拍（43–49 vs 39），權重 0.15 → 0.05（energy 0.10、waves 0.25）。

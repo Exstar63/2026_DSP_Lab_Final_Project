@@ -1,0 +1,7 @@
+== E  hand periods (waves) per 'six seven'
+  normal chant (good67)  14 x 67, waves median 1.93 (IQR 1.86-2.00), too-few-waves misses 0, hand f0 median 2.03 Hz, total 2467 pts
+  live round 1           38 x 67, waves median 2.36 (IQR 2.25-2.44), too-few-waves misses 0, hand f0 median 2.62 Hz, total 7477 pts
+  live, fast             40 x 67, waves median 2.13 (IQR 1.98-2.28), too-few-waves misses 0, hand f0 median 2.70 Hz, total 7953 pts
+  -> results/E_waves_per_phrase.png
+
+(make_results E: 1 s)
