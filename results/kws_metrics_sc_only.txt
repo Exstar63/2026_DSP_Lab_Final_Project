@@ -1,0 +1,14 @@
+KWS test (Speech Commands testing_list speakers, noise from held-out 20 %)
+classes ['noise', 'other', 'seven', 'six'], hidden [256, 128], own clips 0
+  clean  acc 0.908  noise 0.86  other 0.93  seven 0.91  six 0.90
+  20 dB  acc 0.909  noise 0.86  other 0.92  seven 0.92  six 0.93
+  10 dB  acc 0.896  noise 0.86  other 0.90  seven 0.91  six 0.92
+   5 dB  acc 0.869  noise 0.86  other 0.86  seven 0.88  six 0.88
+   0 dB  acc 0.810  noise 0.86  other 0.77  seven 0.81  six 0.83
+confusion at 10 dB (rows = true, cols = predicted): noise other seven six
+    338    15    27    13   noise
+      2   659    50    24   other
+      4    19   370    13   seven
+      1    28     4   361   six
+saved models\kws.joblib (3.3 MB)
+total time 87 s

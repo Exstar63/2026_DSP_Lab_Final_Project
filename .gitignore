@@ -23,3 +23,4 @@ data/leaderboard.json
 # our own voice recordings ARE in the repo (needed to retrain KWS / DTW fallback)
 !data/templates/**/*.wav
 !data/noise/*.wav
+data/*

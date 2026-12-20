@@ -188,3 +188,62 @@ Mic (16 kHz)   ──► VAD 切段 ──► MFCC ──► DTW 比對 "six sev
 ### D. 一起做
 - E1 測試集錄影（`tools/record_session.py --name <標籤>`，用 w300）：正確 67 × 10、雙手同步、單手、亂揮、只講不動、只動不講、講錯字
 - 週日彩排（吵雜環境）、5 分鐘影片
+
+
+---
+
+## 9. 檢查 69e5f95 的結果（12/20 13:30，Kyle + Claude）
+
+測試：`speech.detect_events()` 跑 Kyle 的兩段錄音（連續喊 "six seven" + 67 動作），
+參考答案 = 頻譜上 4–8 kHz 的 /s/ 嘶聲起點（每個 six / seven 都有一條亮帶，肉眼可對）。
+圖：`data/sessions/test67c_array_20261218_202904/kws_check.png`（Kyle 電腦上，沒進 git）
+
+| 錄音 | 實際句數 | 事件 / hit | 結果 |
+|---|---|---|---|
+| test67c（**w300 麥克風**，demo 用這個） | ~6 | 7 / 6 | 大致正確；six 誤差 −34 ± 59 ms，seven −80 ± 99 ms |
+| test67c_array（筆電麥克風） | 10 | 8 / 7 | 前半有句子但時間錯位；**後半 10–14 s 的 4 句只抓到 1 句**（VAD 沒切出段落） |
+
+看圖發現的問題（筆電麥克風那段最明顯）：
+1. **seven 還是太早**：常常放在 six 後 ~0.15 s（還在 "six" 這個字裡面），真正的 seven 嘶聲在 six 後 0.30–0.35 s。
+   可能跟 `KWS_GAP_S` 下限 0.15 s 有關：seven 視窗太早就被接受。建議：seven 的 onset = six 的母音之後的**下一段嘶聲**。
+2. **配對錯位**：有幾句把上一句的 seven 當成下一句的 six（例如 1.89 / 2.09、2.47 / 2.67）。
+3. **後半段 VAD 漏掉**：12.09、13.05 的句子完全沒有 segment。
+4. 已完成但還沒做到的：`.gitignore` 已允許 `data/templates/**/*.wav`，**但 repo 裡還沒有任何樣板**；
+   `models/kws.joblib` 還是 12/18 Kyle 用純 Speech Commands 訓練的版本（**沒聽過我們的聲音**），上面 1、2 很可能部分是這個原因。
+
+影像端已加的保護（Kyle，fusion.py）：同一個 "six" 在 0.6 s 內再出現 → 當成重複事件直接略過（自然節奏一句 ~0.9 s），
+避免錯的 six 時間把「揮手次數」算成 0.6、1.08 → 假的 miss。加了之後兩段錄音都是 5 × 67。
+
+### 今天（12/20，22:00 code freeze）優先順序
+1. **用 w300 錄樣板 + 負樣本（兩個人都錄）→ `label_onsets.py` → commit `data/templates/`**
+2. **`train_kws.py` 用自己的聲音重訓 → commit `models/kws.joblib` + `results/kws_*`**
+3. 修 seven onset / 配對（上面 1、2），用 `kws_check.png` 同樣的畫法檢查
+4. VAD 後半漏句（上面 3）
+
+
+### 9.1 更新（12/20 17:00，Kyle 接手語音端）
+- 診斷：KWS 分類器本身沒問題（p_six / p_seven 在每個字都乾淨地交替，筆電麥克風後半段也一樣），
+  錯在前後的步驟：**VAD**（筆電麥克風噪音底 −36 dB，後半段人聲只高 ~4 dB → 4 句只切出 1 段）和**配對 / onset**。
+- 新增 `code/kws_stream.py`：**不用 VAD**，分類器每 0.1 s 跑一個 0.8 s 視窗（和訓練完全相同的特徵），
+  從機率曲線直接找字（p ≥ 0.5 連續 ≥ 2 個視窗、峰值 ≥ 0.6），onset = 上升邊緣（seven 校正 −0.135 s），
+  每個 seven 配前面 0.15–0.8 s 內最近的 six。`config.KWS_STREAM = True` 時 app 自動使用（`speech_plugin.py`）。
+- 結果：筆電麥克風 10/10 句（原本 7，有錯位）、w300 6/6；onset 誤差 six +7 ± 74 ms、seven −17 ± 61 ms；
+  拍手 / 沒講話的錄音 0 個假句子；CPU 3–9 ms / 每秒音訊。app 重播：10 × 67、6 × 67，揮手次數 1.5–2.1（自然節奏）。
+- 發現：w300 的安靜房間（穩定電子雜訊）被分成 "other" 而不是 "noise"（訓練噪音裡沒有）→ 暫時不把 "other" 當成事件；
+  **用 w300 錄的房間噪音（data/noise）重訓後應該會改善**。
+- `speech.py` / `kws.py` 沒動；`KWS_STREAM = False` 可以切回原本 VAD 流程做報告比較。
+
+- 12/20 17:30 重訓（Kyle 的 w300 樣板 11 句 + 負樣本 + 30 s 房間噪音）：`models/kws.joblib`（舊的留在 `models/kws_sc_only.joblib`）。
+  修了 `train_kws.py` 兩個 bug：短噪音檔（3 s 的 20 % 測試段 < 0.8 s 視窗）會 crash；單獨的 "six" / "seven" 樣板被當成 "other" 訓練（和 Speech Commands 相反）→ 改成 six / seven，"seven_six" 不進 KWS。
+  `record_templates.py`：VAD 裁切會切掉 "-ven"（比 "six" 小 ~10 dB）→ 前後各留 0.12 / 0.35 s。
+  今天的連續喊（~16 句）：舊模型 9 句 + 8 個雜事件 → **新模型 14 句 + 1**；`KWS_PAIR_GAP_S` 上限 0.8 → 0.65 s（單獨 "six" 假 hit 2/3 → 0/3）。
+  app：單獨的 six / seven 事件如果 1.5 s 內有辨識到的句子就不顯示 "wrong words"（連續喊時的漏字）。重播：14 × 67，只剩開頭 1 個 miss。
+- 12/20 16:40 live 測試（`app.py --record live1`，60 s，0 audio drop）：live 32 句 = 離線重播 32 句 → 不是 live 路徑問題。
+  漏掉的句子都是「six without seven」+ 0.07–0.15 s 後「seven without six」：喊很快時 seven 的 onset（−0.135 s 校正後）離 six 太近，低於配對下限 0.15 s。
+  `KWS_PAIR_GAP_S` 下限 0.15 → 0.05：live1 32 → **36 句**（重播 36 × 67、combo 36 不斷），其他錄音、樣板、負樣本都沒變差。
+  新工具：`app.py --record NAME`（存 live 的影像 + 聲音 + 追蹤，可 --replay）、footer 顯示 audio drops、app log 記錄每個 speech 事件。
+- 12/20 17:00 第二次 live（`--record full_fix`，喊更快：~0.8 s 一句、手 ~3 Hz）：live 34 × 67，漏的都是「seven without six」。
+  原因：太快時 0.8 s 視窗幾乎都同時含兩個字，"six" 的機率平台縮成 1 個 0.1 s 視窗 → 被「至少 2 個視窗」擋掉。
+  改成串流視窗每 **0.05 s**（`KWS_STREAM_HOP_S`，原本 VAD 流程和訓練仍用 0.1 s）、onset 偏移 six +0.03 / seven −0.12：
+  重播 full_fix **40 × 67（combo 40 不斷）**、live1 38、good67 14、拍手 0；樣板 11/11；負樣本（sixty / seventy / seven six / talk）0 假 hit，
+  單獨 "seven" 2/3 會被當成句子（少見，接受）。CPU ~10 ms / 每秒音訊。

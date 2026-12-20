@@ -119,14 +119,28 @@ def load_own(holdout=()):
             a6, a7 = int(max(t6 - 0.05, 0) * fs), int(max(t7 - 0.05, 0) * fs)
             out.append((x[a6:a7], "six"))
             out.append((x[a7:], "seven"))
+        elif meta.get("label") in ("six", "seven"):
+            # a lone "six" / "seven" IS that word (the phrase rule in kws_stream rejects
+            # it later because the partner word is missing); labelling it "other" taught
+            # the model the opposite of Speech Commands (fixed 12/20)
+            out.append((x, meta["label"]))
+        elif meta.get("label") == "seven_six":
+            continue      # both words in one 0.8 s window: no single class fits (DTW only)
         else:
-            out.append((x, "other"))
+            out.append((x, "other"))      # sixty, seventy, talk, ...
     return out
 
 
 # ---------------- augmentation ----------------
 def noise_slice(parts, n, rng):
-    p = parts[rng.integers(len(parts))]
+    """Random n-sample slice of a random noise part. Parts shorter than n are skipped
+    (the 20 % test split of a 3 s room recording is only 0.6 s < 0.8 s window); if
+    every part is short, one is tiled to length n."""
+    long = [p for p in parts if len(p) > n]
+    if not long:
+        p = parts[rng.integers(len(parts))]
+        return np.resize(p, n)
+    p = long[rng.integers(len(long))]
     s = rng.integers(0, len(p) - n)
     return p[s:s + n]
 

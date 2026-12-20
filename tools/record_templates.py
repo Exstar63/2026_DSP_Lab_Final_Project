@@ -43,14 +43,25 @@ def record(seconds, mic):
     return x[:, 0]
 
 
+TRIM_PRE_S = 0.12    # audio kept before the first VAD frame
+TRIM_POST_S = 0.35   # ... and after the last one: the "-ven" of "seven" (/v/ + nasal) is
+                     # ~10 dB quieter than "six" and falls below the VAD threshold, so a
+                     # tight VAD cut kept only "six se-" (12/20, Kyle's w300 takes)
+
+
 def trim(take, noise):
     """VAD needs the noise floor first: run it on noise + take, keep the span from the
-    first to the last segment (a pause between "six" and "seven" may split it)."""
+    first to the last segment (a pause between "six" and "seven" may split it), plus
+    TRIM_PRE_S / TRIM_POST_S of margin so quiet word endings are not cut."""
     sig = np.concatenate([noise, take])
     segs = [(max(a - len(noise), 0), b - len(noise)) for a, b in segments(sig) if b > len(noise)]
     if not segs:
         return None
-    return take[segs[0][0]:min(segs[-1][1], len(take))]
+    s0 = max(segs[0][0] - int(TRIM_PRE_S * C.AUDIO_FS), 0)
+    s1 = min(segs[-1][1] + int(TRIM_POST_S * C.AUDIO_FS), len(take))
+    if s1 >= len(take) - int(0.02 * C.AUDIO_FS):
+        print("  WARNING: speech runs to the end of the recording -> start speaking earlier")
+    return take[s0:s1]
 
 
 def next_index(folder, label):
