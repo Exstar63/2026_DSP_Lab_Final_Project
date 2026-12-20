@@ -25,3 +25,11 @@ data/leaderboard.json
 !data/noise/*.wav
 data/*
 results/*.pdf
+report/final/main.aux
+report/final/main.fdb_latexmk
+report/final/main.fls
+report/final/main.log
+report/final/main.out
+report/final/main.synctex.gz
+report/final/main.xdv
+report/final/main_preview.pdf
