@@ -185,15 +185,46 @@ class Recognizer:
 
 def make_recognizer(method=None):
     """config.SPEECH_METHOD: "kws" (trained classifier) or "dtw" (templates).
-    kws falls back to dtw when models/kws.joblib does not exist yet."""
+    kws falls back to dtw when models/kws.joblib does not exist yet.
+    Also sets config.SPEECH_DIST_RANGE (pronunciation score: distance -> 100..0),
+    because KWS and DTW distances have different scales."""
     method = method or C.SPEECH_METHOD
     if method == "kws":
         try:
             from kws import KWSRecognizer
-            return KWSRecognizer()
+            rec = KWSRecognizer()
+            # dist = 1 - min(p_six, p_seven): 1 - KWS_PERFECT_P -> 100 points,
+            # 1 - word threshold (just recognised) -> 0 points
+            C.SPEECH_DIST_RANGE = (1 - C.KWS_PERFECT_P, 1 - rec.word_th)
+            return rec
         except FileNotFoundError as e:
             print(f"WARNING: {e}; using DTW templates instead")
-    return Recognizer()
+    rec = Recognizer()
+    C.SPEECH_DIST_RANGE = (C.DTW_PERFECT_FRAC * rec.threshold, rec.threshold)
+    return rec
+
+
+def recognize_segment(rec, x, t0, fs, seg):
+    """All events of one segment: KWS can find several phrases, DTW gives one."""
+    if hasattr(rec, "recognize_all"):
+        return rec.recognize_all(x, t0, fs, seg=seg)
+    return [rec.recognize(x, t0, fs, seg=seg)]
+
+
+class PhraseDedup:
+    """Neighbouring segments overlap a little (VAD padding / context), so the same
+    "six" can be found twice: drop a hit whose "six" is within PHRASE_DEDUP_S of the
+    last reported one."""
+    def __init__(self):
+        self.last = -np.inf
+
+    def keep(self, ev):
+        if not ev.hit or not np.isfinite(ev.t_six):
+            return True
+        if abs(ev.t_six - self.last) < C.PHRASE_DEDUP_S:
+            return False
+        self.last = ev.t_six
+        return True
 
 
 def detect_events(audio, fs, t_audio0, recognizer):
@@ -201,11 +232,11 @@ def detect_events(audio, fs, t_audio0, recognizer):
     t_audio0 = time of the first sample on the session clock (meta.json)."""
     audio = np.asarray(audio, float)
     ctx = int(C.KWS_CONTEXT_S * fs)
-    out = []
+    out, dd = [], PhraseDedup()
     for s0, s1 in segments(audio, fs):
         c0, c1 = max(s0 - ctx, 0), min(s1 + ctx, len(audio))
-        out.append(recognizer.recognize(audio[c0:c1], t_audio0 + c0 / fs, fs,
-                                        seg=(t_audio0 + s0 / fs, t_audio0 + s1 / fs)))
+        out += [e for e in recognize_segment(recognizer, audio[c0:c1], t_audio0 + c0 / fs, fs,
+                                             (t_audio0 + s0 / fs, t_audio0 + s1 / fs)) if dd.keep(e)]
     return out
 
 
@@ -227,6 +258,7 @@ class SpeechWorker(threading.Thread):
         self.keep = int(keep_s * self.fs)
         self.t_idx0 = []                # estimates of the time of sample 0
         self.pending = []               # finished VAD segments waiting for their context
+        self.dedup = PhraseDedup()
         self.running = True
         self.lock = threading.Lock()
 
@@ -267,9 +299,11 @@ class SpeechWorker(threading.Thread):
                 if b - a <= 0:
                     continue
                 with self.lock:
-                    ev = self.rec.recognize(self.buf[a:b], self.time_of(self.buf_start + a),
-                                            self.fs, seg=(self.time_of(s0), self.time_of(s1)))
-                self.events.put(ev)
+                    evs = recognize_segment(self.rec, self.buf[a:b], self.time_of(self.buf_start + a),
+                                            self.fs, (self.time_of(s0), self.time_of(s1)))
+                for ev in evs:
+                    if self.dedup.keep(ev):
+                        self.events.put(ev)
 
     def get_events(self):
         """All events since the last call (non-blocking)."""

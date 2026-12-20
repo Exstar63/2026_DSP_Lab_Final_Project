@@ -74,8 +74,48 @@ def frame_onset(x, fs, t_x0, t_from, t_to):
     return t_x0 + (a + idx[0]) * hop / fs if len(idx) else np.nan
 
 
+def frame_feats(x, fs=C.AUDIO_FS):
+    """Per 10 ms frame: energy (dB), ZCR, and the noise floor of the clip."""
+    hop = int(C.FRAME_HOP_S * fs)
+    fr = x[:(len(x) // hop) * hop].reshape(-1, hop)
+    e = 10 * np.log10(np.mean(fr ** 2, 1) + 1e-12)
+    sgn = np.signbit(fr)
+    z = np.mean(sgn[:, 1:] != sgn[:, :-1], 1)
+    return dict(e=e, z=z, floor=float(np.percentile(e, 10)) if len(e) else -120.0, hop=hop / fs)
+
+
+def word_onset(fe, t_x0, t_from, t_to):
+    """Onset of "six" / "seven" between t_from and t_to.
+
+    Both words are /s/ + vowel. We look for the vowel (loud, few zero crossings) that
+    comes right after a hiss (/s/: many zero crossings), and take the start of that
+    hiss, but at most KWS_S_MAX_S before the vowel. The limit matters for "seven":
+    "six" ends in /ks/, which runs straight into the /s/ of "seven" without a gap,
+    so the first hissy frame after "six" (the old rule) is the /ks/, too early.
+    Falls back to frame_onset's rule (first loud or hissy frame) if no vowel is found."""
+    e, z, fl, hop = fe["e"], fe["z"], fe["floor"], fe["hop"]
+    a = max(int((t_from - t_x0) / hop), 0)
+    b = min(int((t_to - t_x0) / hop), len(e))
+    if b - a < 3:
+        return np.nan
+    hiss = (z > C.VAD_ZCR_MIN) & (e > fl + C.VAD_ZCR_DB)
+    vowel = (z < C.KWS_VOWEL_ZCR) & (e > fl + C.VAD_ON_DB + 5)
+    smax = int(round(C.KWS_S_MAX_S / hop))
+    for k in range(a + 2, b):
+        # first vowel frame with at least 2 hiss frames in the 60 ms before it
+        if vowel[k] and not vowel[k - 1] and hiss[max(k - 6, 0):k].sum() >= 2:
+            j = max(i for i in range(max(k - 6, 0), k) if hiss[i])   # last hiss frame
+            while j > max(a, k - 25) and (hiss[j - 1] or hiss[j - 2]):  # walk back over the hiss
+                j -= 1
+            return t_x0 + max(j, k - smax) * hop
+    on = (e > fl + C.VAD_ON_DB) | hiss
+    idx = np.where(on[a:b])[0]
+    return t_x0 + (a + idx[0]) * hop if len(idx) else np.nan
+
+
 class KWSRecognizer:
-    """Same use as speech.Recognizer: recognize(x, t0, fs, seg) -> SpeechEvent.
+    """Same use as speech.Recognizer: recognize(x, t0, fs, seg) -> SpeechEvent, plus
+    recognize_all() -> one SpeechEvent per "six seven" in the segment (used live).
     x may include some context around the VAD segment seg = (t_start, t_end)."""
 
     def __init__(self, model=None, word_th=C.KWS_WORD_TH):
@@ -108,8 +148,13 @@ class KWSRecognizer:
         tc = t0 + (np.array(starts) * C.FRAME_HOP_S + C.KWS_WIN_S / 2)
         return tc, P
 
-    def recognize(self, x, t0, fs=C.AUDIO_FS, seg=None, exclude=None):
+    def recognize_all(self, x, t0, fs=C.AUDIO_FS, seg=None):
+        """All "six seven"s in one VAD segment, one SpeechEvent each (people shout
+        "six seven six seven ..." without pausing, so one segment can hold 1-2 phrases).
+        Every "six" peak above KWS_WORD_TH is paired with the strongest "seven" peak
+        0.15-1.2 s after it and before the next "six". No pair -> one non-hit event."""
         from speech import SpeechEvent, pitch_range_st
+        from scipy.signal import find_peaks
         x = np.asarray(x, float)
         seg = seg or (t0, t0 + len(x) / fs)
         tc, P = self.posteriors(x, t0, fs)
@@ -117,30 +162,65 @@ class KWSRecognizer:
         tc, P = tc[keep], P[keep]
         p6 = P[:, self.classes.index("six")]
         p7 = P[:, self.classes.index("seven")]
-        # best "six" window followed by a "seven" window within the allowed gap
-        best, pair = 0.0, None
-        for i in range(len(tc)):
-            gap = tc - tc[i]
-            ok = (gap >= C.KWS_GAP_S[0]) & (gap <= C.KWS_GAP_S[1])
-            if ok.any():
-                j = np.where(ok)[0][np.argmax(p7[ok])]
-                sc = min(p6[i], p7[j])
-                if sc > best:
-                    best, pair = sc, (i, j)
-        hit = bool(pair is not None and best >= self.word_th)
-        t6 = t7 = np.nan
-        if pair is not None:
-            c6, c7 = tc[pair[0]], tc[pair[1]]
-            t6 = frame_onset(x, fs, t0, max(c6 - 0.5, seg[0] - 0.05), c6 + 0.15)
-            t6 = max(c6 - 0.25, seg[0]) if np.isnan(t6) else t6
-            t7 = frame_onset(x, fs, t0, max(c7 - 0.45, t6 + 0.15), c7 + 0.15)
-            t7 = max(c7 - 0.25, t6 + 0.15) if np.isnan(t7) else t7
-        a = int(max(seg[0] - t0, 0) * fs)
-        b = int(min(seg[1] - t0, len(x) / fs) * fs)
-        xs = x[a:b] if b > a else x
-        level = 20 * np.log10(np.sqrt(np.mean(xs ** 2)) + 1e-9)
-        return SpeechEvent(t0=seg[0], t1=seg[1], t_six=float(t6), t_seven=float(t7),
-                           dist=float(1 - best), hit=hit,
-                           dist_neg=float(1 - max(p6.max(initial=0), p7.max(initial=0))),
-                           best=f"kws six {p6.max(initial=0):.2f} seven {p7.max(initial=0):.2f}",
-                           level_db=float(level), pitch_st=pitch_range_st(xs, fs))
+        fe = frame_feats(x, fs)
+        dist_w = max(1, int(round(C.KWS_PEAK_SEP_S / C.KWS_HOP_S)))
+
+        def peaks(p):        # local maxima above the word threshold (edges included)
+            k, _ = find_peaks(np.r_[0.0, p, 0.0], height=self.word_th, distance=dist_w)
+            return k - 1
+
+        pk6, pk7 = peaks(p6), peaks(p7)
+        pairs, used = [], set()
+        for n, i in enumerate(pk6):
+            nxt = tc[pk6[n + 1]] if n + 1 < len(pk6) else np.inf
+            cand = [j for j in pk7 if j not in used
+                    and C.KWS_GAP_S[0] <= tc[j] - tc[i] <= C.KWS_GAP_S[1] and tc[j] < nxt]
+            if cand:
+                j = max(cand, key=lambda j: p7[j])
+                used.add(j)
+                pairs.append((i, j))
+        hits = bool(pairs)
+        if not pairs:        # best pair below the threshold -> report it as a miss
+            best, bp = 0.0, None
+            for i in range(len(tc)):
+                ok = (tc - tc[i] >= C.KWS_GAP_S[0]) & (tc - tc[i] <= C.KWS_GAP_S[1])
+                if ok.any():
+                    j = np.where(ok)[0][np.argmax(p7[ok])]
+                    if min(p6[i], p7[j]) > best:
+                        best, bp = min(p6[i], p7[j]), (i, j)
+            pairs = [bp] if bp is not None else [None]
+
+        evs, prev_end = [], seg[0]
+        for n, pr in enumerate(pairs):
+            if pr is None:
+                e0, e1, t6, t7, sc = seg[0], seg[1], np.nan, np.nan, 0.0
+            else:
+                i, j = pr
+                c6, c7 = tc[i], tc[j]
+                t6 = word_onset(fe, t0, max(c6 - 0.55, prev_end - 0.05, seg[0] - 0.05), c6 + 0.15)
+                t6 = max(c6 - 0.25, seg[0]) if np.isnan(t6) else t6
+                t7 = word_onset(fe, t0, max(c7 - 0.5, t6 + 0.15), c7 + 0.15)
+                t7 = max(c7 - 0.25, t6 + 0.15) if np.isnan(t7) else t7
+                sc = float(min(p6[i], p7[j]))
+                # this phrase = from "six" to the end of "seven" (next phrase or segment end)
+                nxt6 = tc[pairs[n + 1][0]] - 0.4 if hits and n + 1 < len(pairs) else np.inf
+                e0 = max(seg[0] - 0.2, min(t6 - 0.05, c6))
+                e1 = min(seg[1], max(c7 + 0.35, t7 + 0.3), nxt6)
+                prev_end = e1
+            a, b = int(max(e0 - t0, 0) * fs), int(max(e1 - t0, 0) * fs)
+            xs = x[a:b] if b - a > int(0.05 * fs) else x
+            level = 20 * np.log10(np.sqrt(np.mean(xs ** 2)) + 1e-9)
+            evs.append(SpeechEvent(
+                t0=float(e0), t1=float(e1), t_six=float(t6), t_seven=float(t7),
+                dist=float(1 - sc), hit=hits and pr is not None,
+                dist_neg=float(1 - max(p6.max(initial=0), p7.max(initial=0))),
+                best=f"kws six {p6[pr[0]] if pr else p6.max(initial=0):.2f} "
+                     f"seven {p7[pr[1]] if pr else p7.max(initial=0):.2f}"
+                     + (f" ({n + 1}/{len(pairs)})" if len(pairs) > 1 else ""),
+                level_db=float(level), pitch_st=pitch_range_st(xs, fs)))
+        return evs
+
+    def recognize(self, x, t0, fs=C.AUDIO_FS, seg=None, exclude=None):
+        """Single-event version (tools / tests): the best phrase of the segment."""
+        evs = self.recognize_all(x, t0, fs, seg)
+        return min(evs, key=lambda e: e.dist)

@@ -82,7 +82,8 @@ CYCLE_DEFAULT_S = 1.0    # counting window for the first "six seven" of a chain 
 AMP_RANGE = (0.15, 0.7)  # RMS amplitude (shoulder widths) -> 0..100
 PERIOD_CV_RANGE = (0.03, 0.20)  # stroke-period variation (std/mean) -> 100..0 (our takes: 0.03-0.09)
 # (spectral peak/mean saturates at ~7.5 for a pure sine in a 2-3 s window, so it is not used)
-SPEECH_DIST_RANGE = (None, None)  # (perfect, threshold) DTW distances -> 100..0; set by speech part
+SPEECH_DIST_RANGE = (0.05, 0.40)  # (perfect, threshold) distance -> 100..0 pronunciation points;
+                                  # overwritten by speech.make_recognizer() for the method in use
 LEVEL_RANGE_DB = (-40.0, -10.0)   # utterance level -> 0..100
 COMBO_GAP_S = 4.0        # next 67 within this time keeps the combo
 COMBO_STEP = 0.25        # multiplier = 1 + COMBO_STEP * (combo - 1), capped
@@ -151,3 +152,11 @@ GAME_DEFAULT_IDX = 1     # 67/2 s
 GAME_COUNTDOWN_S = 3.0   # 3-2-1 before the round
 GAME_GRACE_S = 1.5       # after time's up: still accept phrases that started before the end
 LEADERBOARD = "data/leaderboard.json"   # relative to the project root
+
+# ---- speech: phrases and word onsets (12/20) ----
+KWS_PEAK_SEP_S = 0.30    # two "six" (or "seven") peaks closer than this = the same word
+KWS_S_MAX_S = 0.12       # word onset = start of the /s/ hiss, at most this long before the vowel
+KWS_VOWEL_ZCR = 0.15     # a frame with fewer zero crossings per sample (and loud) = vowel
+PHRASE_DEDUP_S = 0.30    # same "six" reported by two neighbouring segments -> keep one
+KWS_PERFECT_P = 0.95     # min(p_six, p_seven) at or above this = 100 pronunciation points
+DTW_PERFECT_FRAC = 0.6   # DTW fallback: distance <= 0.6 x threshold = 100 points

@@ -172,6 +172,13 @@ Mic (16 kHz)   ──► VAD 切段 ──► MFCC ──► DTW 比對 "six sev
 5. **發音分數校正**：`config.SPEECH_DIST_RANGE = (完美, 門檻)` 目前是 `(None, None)` → 每個 hit 發音都給 100
    - KWS 的 `dist = 1 − min(p_six, p_seven)`，門檻 0.6 → 建議 `(0.0, 0.4)`；如果 fallback 到 DTW，距離尺度不同要另外設
 
+### B 狀態（12/20 13:30）
+- [x] B1 `.gitignore`：加了 `!data/templates/**/*.wav`、`!data/noise/*.wav` → 錄好就能 commit（**還沒錄**，repo 裡目前沒有 `data/templates/`）
+- [ ] B2 重訓：等 B1 的錄音 → `label_onsets.py` → `train_kws.py`（+ 一份 `--holdout <人>` 給報告）→ commit `models/kws.joblib` + `results/kws_*`
+- [x] B3 `KWSRecognizer.recognize_all()`：一段裡每個 six 峰值（> 0.6、間隔 ≥ 0.3 s）配它後面 0.15–1.2 s、下一個 six 之前最強的 seven 峰值 → 每組一個 SpeechEvent（t0 = six 前、t1 = seven 後，不跨到下一組）；`SpeechWorker` / `detect_events` 都用它，`PhraseDedup` 去掉相鄰段重複的同一個 six（< 0.3 s）。合成測試：連喊 4 組 → 4 個 event、全部 hit
+- [x] B4 onset：`kws.word_onset()` 找「嘶聲（/s/，ZCR 高）後面緊接的母音（大聲、ZCR < 0.15）」，onset = 嘶聲開頭，但最多在母音前 `KWS_S_MAX_S` = 0.12 s → /ks/ + /s/ 黏在一起時不會落在 /ks/。合成 /ks/+/s/ 測試：seven onset 誤差 舊 −244 ms → 新 +8 ms；six +7 ms。真實誤差等 B2 的手標樣板量（= 報告 C3）
+- [x] B5 `SPEECH_DIST_RANGE`：`speech.make_recognizer()` 依方法設定 → KWS `(0.05, 0.40)`（min(p6, p7) ≥ 0.95 → 100 分，= 0.6 門檻 → 0 分），DTW fallback `(0.6 × 門檻, 門檻)`
+
 ### C. 報告用實驗（12/22–12/24）
 1. KWS 準確率 vs SNR + confusion matrix（已有 `results/kws_metrics.txt`、`kws_test.png`，用自己聲音重訓後再更新）
 2. DTW vs KWS：同一批錄音（`tools/speech_eval.py --session … --method dtw/kws`）hit / false-hit
