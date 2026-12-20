@@ -1,0 +1,301 @@
+% EE3662 DSP Lab (Fall 2026) -- Final project report, Team 08
+% IEEE conference template (IEEEtran). Compile with XeLaTeX (CJK author names).
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fontspec}
+% Times: Windows system font on the laptop, TeX Gyre Termes (TeX Live) elsewhere
+\IfFontExistsTF{Times New Roman}{\def\mainfnt{Times New Roman}}{\def\mainfnt{TeX Gyre Termes}}
+\setmainfont{\mainfnt}
+\newfontfamily\ieeetimes[NFSSFamily=ptm]{\mainfnt} % IEEEtran selects ptm in captions/headers
+% CJK names: xeCJK on the laptop (MiKTeX), plain fontspec fallback elsewhere
+\newcommand{\zhfont}{}
+\newcommand{\zh}[1]{{\zhfont #1}}
+\IfFileExists{xeCJK.sty}{%
+  \usepackage{xeCJK}\setCJKmainfont{Microsoft JhengHei}}{%
+  \newfontfamily\cjkfont{Noto Serif CJK TC}\renewcommand{\zhfont}{\cjkfont}}
+\graphicspath{{./}{../../results/}}
+\newcommand{\sixseven}{``six seven''}
+
+\begin{document}
+
+\title{67 Meter: Real-Time Audio-Visual Detection and Scoring of the ``Six Seven'' Gesture with Pose-Based Motion DSP and Streaming Keyword Spotting}
+
+\author{\IEEEauthorblockN{\zh{曹嵎榿} (Yu-Kai Tsao), 113061234}
+\IEEEauthorblockA{Dept.\ of Electrical Engineering\\
+National Tsing Hua University, Hsinchu, Taiwan}
+\and
+\IEEEauthorblockN{\zh{莊澤浩}, 113061226}
+\IEEEauthorblockA{Dept.\ of Electrical Engineering\\
+National Tsing Hua University, Hsinchu, Taiwan}
+\and
+\IEEEauthorblockN{EE3662 DSP Lab, Team 08}
+\IEEEauthorblockA{Code: \href{https://github.com/Exstar63/2026_DSP_Lab_Final_Project}{github.com/Exstar63/2026\_DSP\_Lab\_Final\_Project}}}
+
+\maketitle
+
+\begin{abstract}
+The ``67'' meme combines a spoken phrase, \sixseven, with a gesture in which the two open hands move up and down in opposite phase. Recognising it needs both modalities at once: the gesture alone is easily confused with clapping or waving, and the phrase alone with ordinary speech. We built \emph{67 Meter}, a real-time game that runs on a laptop with one USB webcam. MediaPipe Pose tracks the wrists; their heights are band-passed (1--5\,Hz) and tested for anti-phase correlation, waving frequency and amplitude, and the number of hand periods per phrase is counted from the Hilbert phase of the height difference. A streaming keyword spotter (Lab~9 MFCCs and a small MLP, evaluated every 50\,ms) finds the words ``six'' and ``seven'' and their onsets. A 67 counts only when the phrase, a valid gesture and at least 1.5 waves occur together; it is then scored on seven sub-scores. Pose tracking found both wrists in 100\,\% of frames, against 0.9--15\,\% for MediaPipe Hands under motion blur. The streaming spotter recognised 43 of about 45 phrases in a fast live round, against 39 for a VAD-based baseline, and the audio--video offset was measured as $+45\pm8$\,ms with a clap test. Six kinds of distractor takes (speech only, motion only, hands together, small motion, wrong words, off-beat speech) were rejected or flagged as intended.
+\end{abstract}
+
+\begin{IEEEkeywords}
+gesture recognition, pose estimation, keyword spotting, MFCC, audio-visual fusion, Hilbert transform
+\end{IEEEkeywords}
+
+% ------------------------------------------------------------------
+\section{Introduction}
+The ``6--7'' (\sixseven) meme spread among students in 2025: one says the phrase while bouncing both palms up and down like a scale weighing two options. We wanted a final project that is fun to demo live, uses the video and audio techniques of this course, and does not repeat a topic already chosen by another group (ECG monitors and a gesture-controlled DJ were taken). Detecting the meme turned out to be a good signal-processing problem, because neither modality is enough on its own:
+\begin{itemize}
+\item the gesture is a periodic, anti-phase motion of two hands at about 2--3\,Hz, so it must be separated from clapping (in phase), waving one hand, and small fidgeting;
+\item the phrase is two short words, of which ``six'' starts with an unvoiced /s/, and it is spoken while the speaker is moving, at different speeds, often several times in a row;
+\item the two streams come from different devices with different delays, so they must be aligned before ``on the beat'' can be judged.
+\end{itemize}
+
+The project is \emph{original type} in the course's classification: a new application built from course techniques. From the course we used band-pass filtering and zero-phase filtering, the FFT with windowing and zero-padding, correlation, and the MFCC front end of Lab~9 (pre-emphasis, mel filter bank, DCT) with a classifier as in Lab~11~\cite{labs}. Added for the project are wrist tracking with MediaPipe Pose, a Hilbert-transform wave counter, a streaming keyword spotter with onset estimation, audio--video synchronisation, and the fusion, scoring and game logic. Off-the-shelf parts are the MediaPipe pose model~\cite{mediapipe,blazepose}, the Speech Commands dataset~\cite{speechcommands} and scikit-learn's MLP~\cite{sklearn}; all signal processing, the detector, the app and the evaluation tools (about 5\,k lines of Python) are our own code.
+
+Section~\ref{sec:related} reviews related work, Section~\ref{sec:method} describes the system, Section~\ref{sec:results} evaluates each part on recorded sessions and discusses its limits, and Section~\ref{sec:concl} concludes.
+
+% ------------------------------------------------------------------
+\section{Related Work}\label{sec:related}
+\textbf{Pose and hand tracking.} MediaPipe offers a 21-point hand model and the 33-point BlazePose body model~\cite{mediapipe,blazepose}. The hand model first detects a palm, so it loses fast, blurred hands; the body model tracks the wrists as part of the arm chain and is far more robust to blur, at the cost of no finger detail, which this gesture does not need.
+
+\textbf{Keyword spotting.} Small-footprint keyword spotting classifies short fixed windows of log-mel or MFCC features with a compact neural network~\cite{chen2014}, and the Speech Commands corpus~\cite{speechcommands} contains both ``six'' and ``seven''. These systems usually report one label per one-second clip; we instead need continuous detection, word order and word onsets with a resolution of tens of milliseconds.
+
+\textbf{Rhythm games.} Dance and karaoke games score a player against a reference track. Our game has no reference: the timing is judged against the player's own hand motion, which is why audio--video synchronisation matters.
+
+% ------------------------------------------------------------------
+\section{Materials and Methods}\label{sec:method}
+Fig.~\ref{fig:system} shows the pipeline. Video and audio are captured with timestamps on one clock (\ref{sec:capture}); the motion branch (\ref{sec:motion}) and the speech branch (\ref{sec:kws}) run in parallel; the fusion step (\ref{sec:fusion}) decides whether a 67 happened and scores it; the game layer (\ref{sec:game}) shows the result.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm and 4mm,
+  box/.style={draw, rounded corners=1pt, align=center, minimum height=8mm, text width=24mm, inner sep=2pt, fill=gray!8},
+  io/.style={draw, align=center, minimum height=8mm, text width=12mm, inner sep=2pt},
+  >={Stealth[length=1.6mm]}]
+\node[io] (cam) {webcam\\$\approx$22 fps};
+\node[box, right=of cam] (pose) {MediaPipe Pose\\wrists, shoulders};
+\node[box, right=of pose] (feat) {resample, BP 1--5 Hz\\$\rho$, $f_0$, amp., waves};
+\node[io, below=of cam] (mic) {mic\\16 kHz};
+\node[box, right=of mic] (mfcc) {MFCC 78$\times$13\\window every 50 ms};
+\node[box, right=of mfcc] (run) {MLP $\rightarrow$ word runs\\onsets, pairing};
+\node[box, below=of run] (fus) {fusion + scoring\\7 sub-scores, combo};
+\node[io, below=of mic] (ui) {game\\UI};
+\draw[->] (cam) -- (pose); \draw[->] (pose) -- (feat);
+\draw[->] (mic) -- (mfcc); \draw[->] (mfcc) -- (run);
+\draw[->] (run) -- (fus);
+\draw[->] (feat.east) -- ++(3mm,0) |- (fus.east);
+\draw[->] (fus) -- node[above, font=\scriptsize]{67 / hint} (ui);
+\end{tikzpicture}}
+\caption{System overview. Both branches work on timestamps of one clock; the video timestamps are shifted by the measured 60\,ms camera delay.}
+\label{fig:system}
+\end{figure}
+
+\subsection{Capture and synchronisation}\label{sec:capture}
+We use the microphone and camera of one USB webcam (w300, 1280$\times$720), selected by device name with the laptop's array microphone as fallback. Audio is read at 16\,kHz in a callback thread; each block is stamped with a median-filtered clock, and buffer overflows are counted on screen. Each video frame is stamped when it is read. The camera delivers frames later than the microphone delivers sound, so the video timestamps are shifted back by $\tau_v=60$\,ms, the value measured with claps in Section~\ref{sec:res_sync}. The live app runs at about 22\,fps with speech enabled. Every session can be recorded (video, frame times, tracks, audio) and replayed through the same code, which we used for all evaluations below.
+
+\subsection{Motion branch}\label{sec:motion}
+MediaPipe Pose~\cite{blazepose} gives the image positions of the wrists (landmarks 15, 16) and shoulders (11, 12). The wrists are named left/right by their screen $x$ position, so a crossing of the hands does not swap the signals. Heights are divided by the shoulder width $s$, so all amplitudes are in shoulder widths, independent of the distance to the camera. Because the frame rate varies, the heights are interpolated onto a uniform 30\,Hz grid using the timestamps. The signals are band-passed with a 2nd-order Butterworth filter (1--5\,Hz) run forward and backward (\texttt{sosfiltfilt}), which removes slow drift of the body and tracking jitter without phase delay. In a window of $T=2$\,s the gesture passes when
+\begin{equation}
+\rho=\frac{\sum_n y_L[n]\,y_R[n]}{\sqrt{\sum_n y_L^2[n]\sum_n y_R^2[n]}}<-0.6 ,
+\end{equation}
+the dominant frequency $f_0$ of $y_L-y_R$ is between 1.2 and 5\,Hz, and the RMS amplitude of the band-passed wrist heights is at least 0.15\,$s$. $f_0$ is the peak of the Hann-windowed spectrum, zero-padded to 512 points (0.06\,Hz bins) and refined by parabolic interpolation. Clapping gives $\rho\approx+1$, a single waving hand gives $\rho\approx0$, so the sign of $\rho$ alone separates most non-67 motions. Windows with less than 6 frames per second of tracked data are not judged.
+
+\textbf{Wave counting.} We define the number of waves of one 67 as the number of hand periods between the previous ``six'' and this ``six''. With $d[n]=y_L[n]-y_R[n]$ and its analytic signal $d_a[n]=d[n]+j\,\mathcal{H}\{d\}[n]$, the instantaneous phase $\phi[n]=\angle d_a[n]$ is unwrapped and
+\begin{equation}
+W=\frac{\phi(t_{\mathrm{six},k})-\phi(t_{\mathrm{six},k-1})}{2\pi}.
+\end{equation}
+Unlike peak counting, this gives fractional values and does not depend on a peak threshold. A 67 needs $W\ge1.5$ (one and a half up-down cycles per phrase); 2 waves score ``good'' and 3 ``best''.
+
+\textbf{Live panel.} For display, the same features are recomputed every frame on the last 1\,s, and a new status must hold for 0.1\,s before it is shown, so the panel reacts quickly without flicker (Section~\ref{sec:res_latency}).
+
+\subsection{Speech branch: streaming keyword spotting}\label{sec:kws}
+\textbf{Features and classifier.} A window of 0.8\,s is converted to 78 frames of 13 MFCCs with the Lab~9 front end (25\,ms frames, 10\,ms hop, pre-emphasis 0.95, 26 mel bands, DCT). An MLP (256--128 hidden units) classifies the standardised 1014-dimensional vector into \{six, seven, other, noise\}. It is trained on Speech Commands v0.02~\cite{speechcommands} (``six'', ``seven'', the other words, and background noise), plus 37 clips of our own voice recorded with the w300 and room noise from the demo setup, mixed at random SNRs from clean to 0\,dB.
+
+\textbf{Streaming detection.} Instead of segmenting speech with a voice-activity detector (VAD) first, which our first version did, the classifier is run on a window every 50\,ms. A word is a run of windows with $p\ge0.5$ for one class, at least two windows long and with a peak $p\ge0.6$. Its onset is the rising edge of the run, interpolated between windows, plus a class offset calibrated on hand-labelled clips ($+30$\,ms for ``six'' inside a chant, $+190$\,ms after silence, $-120$\,ms for ``seven''). A ``seven'' is paired with the latest ``six'' that started 0.05--0.65\,s earlier; this gap allows very fast chants but rejects a lone ``six'' followed much later by ``seven''. Words that do not form a phrase (``wrong words'') are reported only if their level is at least 6\,dB above a running noise floor (10th percentile of 10\,ms frame levels over the last 10\,s), so that hand noise does not trigger them.
+
+\subsection{Fusion and scoring}\label{sec:fusion}
+For each phrase the motion window is the utterance $\pm0.5$\,s (at least 2\,s). A 67 is counted when the phrase is recognised, the gesture passes in that window, and $W\ge1.5$. Otherwise the player gets a hint (``move more'', ``hands together'', ``only speech'', ``wrong words''). A ``six'' less than 0.6\,s after the previous one is treated as a duplicate. Each 67 receives a score from 0 to 100, the weighted sum of seven sub-scores (Table~\ref{tab:score}), multiplied by a combo factor that grows by 0.25 per consecutive 67 up to $\times3$.
+
+\begin{table}[t]
+\caption{Sub-scores of one 67 (each mapped linearly to 0--100)}
+\label{tab:score}
+\centering\footnotesize
+\begin{tabular}{@{}lp{4.6cm}r@{}}
+\toprule
+Sub-score & Measure & Weight\\
+\midrule
+anti-phase & $\rho$ from $-0.6$ (0) to $-0.95$ (100) & 0.20\\
+waves & $W$: 1.5$\to$40, 2$\to$70, 3$\to$100 & 0.25\\
+amplitude & RMS swing, 0.15 (0) to 0.7 (100) shoulder widths & 0.15\\
+rhythm & CV of stroke periods, 0.20 (0) to 0.03 (100) & 0.10\\
+pronunciation & KWS word probability & 0.15\\
+energy & utterance level, $-42$ (0) to $-26$\,dBFS (100) & 0.10\\
+sync & word onset to nearest wrist top, 0 (100) to a quarter period (0) & 0.05\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Game and user interface}\label{sec:game}
+The app (OpenCV window, Fig.~\ref{fig:ui}) has a menu, a 3-2-1 countdown, rounds of 67/4, 67/2 or 67\,s, a 1.5\,s grace period for a phrase that started before time ran out, a result screen, name entry and a local leaderboard. The right panel shows the score, combo, gesture status and the live $\rho$, frequency and amplitude; the bottom plot shows the band-passed wrist heights with the recognised words, so a player can see why a 67 was or was not counted.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_ui}
+\caption{The running app (frame from a recorded live round). Bottom: band-passed wrist heights (blue/orange) with recognised words (yellow) and counted 67s (green). Right: score, combo and live gesture features; lower right: sub-scores of the last 67.}
+\label{fig:ui}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Results and Discussion}\label{sec:results}
+All experiments replay recorded sessions through the app code (\texttt{tools/make\_results.py}, experiments A--G, about 9\,s). The reference for phrase counts is the number of /s/-hiss pairs found by an energy detector in the 4--8\,kHz band, which is approximate. Word onsets were compared with 11 hand-labelled clips.
+
+\subsection{Tracking: Hands vs.\ Pose}
+We first used MediaPipe Hands. Fig.~\ref{fig:tracking} shows the same take tracked with both models: during the gesture the hands are blurred and Hands finds both of them in only 0.9\,\% and 15.1\,\% of frames of two takes; the resulting correlation ($-0.39$, $-0.60$) passes the gesture test in 0 and 47\,\% of windows. Pose finds both wrists in 100\,\% of frames of all five takes, with $\rho$ between $-0.94$ and $-0.96$ and every window passing. This was the most important design change: the rest of the pipeline only works on a continuous signal.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{A_tracking_hands_vs_pose}
+\caption{Same 67 take tracked by MediaPipe Hands (top) and Pose (middle): band-passed wrist heights in shoulder widths. Bottom: sliding correlation of the two wrists over 2\,s; the gesture needs $\rho<-0.6$. Hands loses the blurred hands and its correlation is unusable.}
+\label{fig:tracking}
+\end{figure*}
+
+\subsection{Audio--video synchronisation}\label{sec:res_sync}
+For six claps we compared the audio onset of each click with the video frame in which the hands meet (peak of the motion energy around the hands, Fig.~\ref{fig:sync}). Video lags audio by $+45\pm8$\,ms, about 1.3 frame periods at 30\,fps. We use $\tau_v=60$\,ms, which also covers MediaPipe's landmark smoothing in fast motion. The remaining error is about one frame, small compared with the 350--500\,ms half-period of the gesture.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{B_sync_claps}
+\caption{Clap test. Top: microphone signal with detected click onsets. Bottom: motion energy around the hands; its peaks (hands meet) come $45\pm8$\,ms after the clicks.}
+\label{fig:sync}
+\end{figure}
+
+\subsection{Keyword spotting}
+\textbf{Classifier.} On held-out Speech Commands speakers (Fig.~\ref{fig:kwsacc}) the four-class accuracy is 0.917 clean and 0.906 at 10\,dB SNR. Adding our own clips and room noise changes accuracy on these \emph{other} speakers by only $\pm1$ point, but it is what made the detector work on our w300 recordings.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{C_kws_accuracy_vs_snr}
+\caption{Four-class KWS accuracy on held-out Speech Commands speakers vs.\ SNR, for the model trained on Speech Commands only and after adding our clips and room noise.}
+\label{fig:kwsacc}
+\end{figure}
+
+\textbf{Phrase detection.} Table~\ref{tab:phrases} compares three detectors on our recordings. The VAD baseline loses phrases when the noise floor rises (fan, hand noise) or when phrases follow each other without a pause, because the VAD merges or splits segments; in the fastest live round it found 39 of about 45. Streaming detection with the retrained model found 43, and all phrases in the slower takes. The Speech-Commands-only model in the same streaming detector drops to 27 in the fast round: at speed the words are short and co-articulated, which the corpus of isolated words does not contain. The clap take gives no false phrase.
+
+\begin{table}[t]
+\caption{Recognised phrases per recording}
+\label{tab:phrases}
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & & VAD & \multicolumn{2}{c}{Streaming}\\
+\cmidrule(l){4-5}
+Recording & Ref.$^1$ & +KWS & SC$^2$ & ours\\
+\midrule
+laptop mic, normal & 10 & 6 & 10 & \textbf{10}\\
+w300, normal & 6 & 5 & 6 & \textbf{6}\\
+w300, chant & 16 & 10 & 14 & \textbf{14}\\
+live round 1 & 39 & 38 & 33 & \textbf{38}\\
+live round, fast & 45 & 39 & 27 & \textbf{43}\\
+claps only & 0 & 0 & 0 & \textbf{0}\\
+\bottomrule
+\multicolumn{5}{@{}l}{\scriptsize $^1$ approximate: pairs of /s/ hisses (4--8 kHz energy).}\\
+\multicolumn{5}{@{}l}{\scriptsize $^2$ model trained on Speech Commands only.}
+\end{tabular}
+\end{table}
+
+\textbf{Word onsets.} Fig.~\ref{fig:onsets} compares onset estimates with hand labels. The raw rising edge of the stream is early for ``six'' ($-101\pm88$\,ms), because the 0.8\,s window already contains the /s/ hiss before the word is fully inside it. A rule that looks for the /s/-to-vowel transition gives $+11\pm59$\,ms, and the hiss detector alone $-10\pm52$\,ms. ``Seven'' has a larger spread ($\pm117$--$171$\,ms) for all methods, since its onset /s/ is often merged with the end of ``six''. In the app the calibrated offsets give $+43\pm57$\,ms (six) and $-5\pm72$\,ms (seven) against the hiss reference in 111 chant phrases. These labelled clips were also in the training set, so the numbers are optimistic.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{D_onsets_vs_hand_labels}
+\caption{Onset error (detected minus hand label) for ``six'' and ``seven'' on 11 clips, for the raw streaming edge, the /s/-vowel rule and the 4--8\,kHz hiss detector.}
+\label{fig:onsets}
+\end{figure}
+
+\subsection{Waves per phrase}
+Fig.~\ref{fig:waves} shows $W$ for every counted 67. In a normal chant the median is 1.93 (IQR 1.86--2.00) at a hand frequency of 2.0\,Hz; in the live rounds players speed up to 2.6--2.7\,Hz and $W$ rises to 2.1--2.4, because the hands speed up more than the speech. No 67 was lost for too few waves, so the 1.5 threshold does not punish natural play, while a phrase with half a wave (hands nearly still) is rejected. Values above 3.5 mean the previous phrase was missed, so $W$ spans two phrases.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{E_waves_per_phrase}
+\caption{Hand periods $W$ per recognised \sixseven\ for a normal chant and two live rounds. Red: pass threshold (1.5); dotted: good (2) and best (3).}
+\label{fig:waves}
+\end{figure}
+
+\subsection{Responsiveness of the live panel}\label{sec:res_latency}
+With the 2\,s detection window the panel showed a stop of the hands 1.13\,s late and a change to in-phase motion 1.30\,s late (synthetic test, Fig.~\ref{fig:latency}), which players saw as lag. The 1\,s live readout halves this to 0.60 and 0.93\,s. Detection still uses the 2\,s window, which gives a more reliable $f_0$ and correlation.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{F_panel_latency}
+\caption{Gesture status shown by the panel for a synthetic signal: anti-phase at 1.8\,Hz, hands still at 5\,s, in phase from 7.5\,s. The live readout (1\,s, every frame) reacts about twice as fast as the 2\,s detection window.}
+\label{fig:latency}
+\end{figure}
+
+\subsection{Distractors and score calibration}
+Fig.~\ref{fig:distract} shows what the app reports for six kinds of wrong input (15\,s takes) next to good takes. Speech without motion, motion without speech, hands moving together and too small motion produce no 67 and the matching hint. Of the ``wrong words'' take (``six'', ``seven six'', ``sixty'', ``seventy''), 12 events were flagged and 2 counted: these were ``seven six seven'', which really contains a \sixseven. Off-beat speech is still counted (5 times) because it has the right words and motion; it should only lose points.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{G_distractor_outcomes}
+\caption{Outcome of each take: counted 67s and the hints shown. Each take is 15\,s except ``good 67, fast'' (52\,s).}
+\label{fig:distract}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Mean sub-scores of the counted 67s}
+\label{tab:subscores}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Take & anti. & waves & amp. & rhy. & pron. & ener. & sync & total\\
+\midrule
+good & 96 & 65 & 74 & 92 & 98 & 38 & 43 & 76.4\\
+good, fast & 95 & 75 & 35 & 97 & 96 & 51 & 49 & 74.8\\
+off-beat & 97 & 72 & 71 & 73 & 97 & 29 & 39 & 74.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:subscores} shows that the sub-scores reflect how a take was played: the fast take has smaller swings (amplitude 35) but more waves, and the off-beat take loses on rhythm (73 vs.\ 92--97). The sync score, however, separates good from off-beat speech only weakly (43--49 vs.\ 39). Its scale is a quarter of the hand period, only 0.1\,s at 2.5\,Hz, while the word onsets themselves scatter by 50--70\,ms (Fig.~\ref{fig:onsets}); the onset noise is therefore as large as the timing differences the score should detect. For this reason sync has the smallest weight (0.05).
+
+\subsection{Discussion}
+\textbf{What worked.} Choosing a body model over a hand model, and describing the gesture by correlation and frequency instead of positions, made the gesture test simple and robust: a single threshold on $\rho$ separates the gesture from all motion distractors. Streaming keyword spotting was the second key change: it removed the VAD, the main source of missed phrases, and gave word order and onsets from the same classifier. Recording and replaying sessions allowed every change to be tested on the same data.
+
+\textbf{What did not, and limitations.} (i) Onsets of ``seven'' have about 0.1\,s spread, which limits the sync score. (ii) The phrase counts use an approximate reference, and the KWS was fine-tuned on one speaker (37 clips), so other voices and accents may be detected less often; adding clips of more speakers is the obvious fix. (iii) The model must be retrained with noise of the demo room. (iv) MediaPipe runs on the CPU at about 22\,fps; below 6\,fps the gesture is not judged. (v) Only one player is tracked.
+
+% ------------------------------------------------------------------
+\section{Conclusion}\label{sec:concl}
+We built a real-time audio-visual detector for the ``67'' meme and turned it into a game. The gesture is reduced to two band-passed wrist signals and tested by anti-phase correlation, frequency, amplitude and a Hilbert-phase wave count; the phrase is found by an MFCC + MLP keyword spotter run every 50\,ms. On our recordings Pose tracking was continuous (100\,\% of frames), the spotter recognised 43 of about 45 phrases in the fastest round, and all distractors were rejected or flagged. The project is complete as a playable demo; the weakest part is the timing score. Future work: multi-speaker training data, a forced-alignment onset estimator for ``seven'', two-player mode, and GPU inference for higher frame rates.
+
+\section*{Team Contributions}
+\zh{曹嵎榿}: system design, motion branch, streaming KWS, fusion, scoring, game and UI, experiments and report. \zh{莊澤浩}: first speech pipeline (VAD and keyword spotter), template recording and KWS training scripts.
+
+\section*{Reflections}
+% TODO: personal reflections (\zh{心得}) -- a short paragraph from each member, in your own words.
+\textbf{\zh{曹嵎榿}:} [to be written]
+
+\textbf{\zh{莊澤浩}:} [to be written]
+
+\begin{thebibliography}{00}
+\bibitem{mediapipe} C. Lugaresi \textit{et al.}, ``MediaPipe: A framework for building perception pipelines,'' arXiv:1906.08172, 2019.
+\bibitem{blazepose} V. Bazarevsky, I. Grishchenko, K. Raveendran, T. Zhu, F. Zhang, and M. Grundmann, ``BlazePose: On-device real-time body pose tracking,'' arXiv:2006.10204, 2020.
+\bibitem{speechcommands} P. Warden, ``Speech Commands: A dataset for limited-vocabulary speech recognition,'' arXiv:1804.03209, 2018.
+\bibitem{chen2014} G. Chen, C. Parada, and G. Heigold, ``Small-footprint keyword spotting using deep neural networks,'' in \textit{Proc. IEEE ICASSP}, 2014, pp. 4087--4091.
+\bibitem{sklearn} F. Pedregosa \textit{et al.}, ``Scikit-learn: Machine learning in Python,'' \textit{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{labs} EE3662 DSP Lab, Lab 9 (MFCC) and Lab 11 (sound classification) handouts, National Tsing Hua University, Fall 2026.
+\end{thebibliography}
+
+\end{document}
