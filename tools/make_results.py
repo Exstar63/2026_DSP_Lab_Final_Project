@@ -159,13 +159,13 @@ def exp_sync():
     for x in on:
         ax[0].axvline(x, color="r", ls="--")
     ax[0].set_ylabel("amplitude")
-    ax[0].set_title("microphone: clap onsets (red)")
+    ax[0].set_title("microphone, clap onsets (red)")
     ax[1].plot(t, me, ".-")
     for x in tv_all:
         ax[1].axvline(x, color="g", ls="--")
     ax[1].set_ylabel("frame difference (grey levels)")
     ax[1].set_xlabel("time (s, raw frame times)")
-    ax[1].set_title("video: motion energy around the hands, peak = hands meet (green)")
+    ax[1].set_title("video, hand motion energy (green = hands meet)")
     save(fig, "B_sync_claps.png")
 
 
@@ -281,7 +281,7 @@ def exp_onsets():
     for k, d in errs.items():
         for w in ("six", "seven"):
             data.append(1000 * np.array(d[w]) if d[w] else np.array([np.nan]))
-            labs.append(f"{k}\n{w}")
+            labs.append(f"{w}\n" + {"stream edge": "edge", "/s/-vowel rule": "s-V rule", "hiss 4-8 kHz": "hiss"}.get(k, k))
     try:
         ax.boxplot(data, tick_labels=labs)
     except TypeError:                                   # matplotlib < 3.9
@@ -333,9 +333,11 @@ def exp_waves():
             f"too-few-waves misses {miss}, hand f0 median {np.nanmedian(f0):.2f} Hz, total {sc.total_points} pts")
         ax.hist(np.clip(w, 0, 4), bins=bins, alpha=0.5, label=f"{lab} (n={len(w)})")
     ax.axvline(C.WAVES_PASS, color="r", ls="--", label=f"pass >= {C.WAVES_PASS}")
+    for x in (2.0, 3.0):
+        ax.axvline(x, color="0.5", ls=":", lw=0.8)
     ax.set_xlabel('hand periods per "six seven" (waves)')
     ax.set_ylabel("count")
-    ax.legend(fontsize=8)
+    ax.legend(fontsize=6, loc="upper right")
     save(fig, "E_waves_per_phrase.png")
 
 
@@ -370,11 +372,11 @@ def exp_latency():
         ax.plot(c[:, 0], c[:, 1], label=name)
     ax.axvline(5.0, color="k", ls=":")
     ax.axvline(7.5, color="k", ls=":")
-    ax.text(5.05, 0.8, "hands stop", fontsize=8)
-    ax.text(7.55, 0.8, "in phase", fontsize=8)
+    ax.text(5.05, -0.85, "hands stop", fontsize=6)
+    ax.text(7.55, -0.85, "in phase", fontsize=6)
     ax.set_xlabel("time (s)")
     ax.set_ylabel("corr(yL, yR)")
-    ax.legend(fontsize=8)
+    ax.legend(fontsize=6, loc="center left")
     save(fig, "F_panel_latency.png")
 
 
@@ -424,7 +426,7 @@ def exp_distract():
         bottom += v
     ax.set_xticks(x, [r[0] for r in rows], rotation=0, fontsize=6)
     ax.set_ylabel("outcomes per take")
-    ax.legend(fontsize=8, ncol=3)
+    ax.legend(fontsize=6, ncol=3)
     save(fig, "G_distractor_outcomes.png")
     if parts_by:
         fig, ax = plt.subplots(figsize=(FULL, 2.0))
