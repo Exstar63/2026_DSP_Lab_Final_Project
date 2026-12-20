@@ -22,11 +22,16 @@ class AudioInput:
         self._est = collections.deque(maxlen=100)   # estimates of the stream start time
         self._level = collections.deque(maxlen=max(1, int(0.3 * fs / block)))  # for the meter
         self._lock = threading.Lock()
+        self.overflows = 0                  # blocks the sound card dropped (CPU too busy)
+        self.keep_all = False               # app --record: keep every block for audio.wav
+        self.blocks = []                    # (samples, t_first) when keep_all
         self.stream = sd.InputStream(device=device, samplerate=fs, channels=1, blocksize=block,
                                      dtype="float32", callback=self._cb)
 
     def _cb(self, indata, frames, time_info, status):
         t_cb = time.perf_counter()
+        if status and status.input_overflow:
+            self.overflows += 1
         x = indata[:, 0].copy()
         self.n_total += frames
         # estimate of "time of sample 0": callback time - samples so far / fs - latency
@@ -35,6 +40,8 @@ class AudioInput:
         t_first = t0 + (self.n_total - frames) / self.fs
         with self._lock:
             self._level.append(float(np.mean(x ** 2)))
+            if self.keep_all:
+                self.blocks.append((x, t_first))
         if self.on_block is not None:
             self.on_block(x, t_first)       # must be quick: the speech part should only queue it
 

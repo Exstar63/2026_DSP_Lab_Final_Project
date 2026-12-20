@@ -48,7 +48,14 @@ class SpeechDetector:
             print(f"speech: DTW, {rec.n_pos} six_seven templates, threshold {rec.threshold}")
         else:
             print(f"speech: {type(rec).__name__}, word threshold {rec.threshold}")
-        self.worker = speech.SpeechWorker(self.stream, rec)
+        from kws import KWSRecognizer
+        if isinstance(rec, KWSRecognizer) and C.KWS_STREAM:
+            # classifier on the stream, no VAD gate (kws_stream.py): robust in a loud room
+            from kws_stream import KWSStreamWorker
+            self.worker = KWSStreamWorker(self.stream, rec.m)
+            print("speech: streaming KWS (no VAD gate)")
+        else:
+            self.worker = speech.SpeechWorker(self.stream, rec)
         self.worker.start()
 
     def feed(self, x, t_first):               # audio callback: only queues

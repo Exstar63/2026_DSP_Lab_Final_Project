@@ -68,6 +68,9 @@ FUSION_PAD_S = 0.5       # motion window = utterance +/- this (s), at least MOTI
 MOTION_ONLY_HOLD_S = 1.0 # motion-only mode: gesture must pass this long before a 67 counts
 MOTION_ONLY_PERIOD_S = 2.0  # motion-only mode: at most one 67 per this many seconds
 HINT_AFTER_S = 3.0       # gesture ok this long without a speech hit -> "say six seven!"
+NONHIT_NEAR_S = 1.5      # a non-phrase event (lone "six" / "seven") within this time of a
+                         # recognised phrase is a classifier drop-out inside a chant, not
+                         # wrong words -> not shown (it waits this long to know)
 
 # ---- scoring (each part 0..100; total = weighted mean of the parts available) ----
 SCORE_WEIGHTS = dict(antiphase=0.20, waves=0.20, amplitude=0.15, rhythm=0.10,
@@ -78,6 +81,8 @@ CORR_PERFECT = -0.95     # corr at which the anti-phase score reaches 100
 WAVES_PASS = 1.5         # fewer waves than this per "six seven" -> no 67
 WAVES_POINTS = ((1.5, 40.0), (2.0, 70.0), (3.0, 100.0))  # (waves, score) breakpoints
 CYCLE_MAX_S = 2.0        # previous "six" further back than this -> no chain, use default
+CYCLE_MIN_S = 0.6        # a "six" this soon after the previous one cannot be a new phrase
+                         # (natural cycle 0.88-0.96 s) -> duplicate / mis-timed event, skipped
 CYCLE_DEFAULT_S = 1.0    # counting window for the first "six seven" of a chain (s)
 AMP_RANGE = (0.15, 0.7)  # RMS amplitude (shoulder widths) -> 0..100
 PERIOD_CV_RANGE = (0.03, 0.20)  # stroke-period variation (std/mean) -> 100..0 (our takes: 0.03-0.09)
@@ -160,3 +165,27 @@ KWS_VOWEL_ZCR = 0.15     # a frame with fewer zero crossings per sample (and lou
 PHRASE_DEDUP_S = 0.30    # same "six" reported by two neighbouring segments -> keep one
 KWS_PERFECT_P = 0.95     # min(p_six, p_seven) at or above this = 100 pronunciation points
 DTW_PERFECT_FRAC = 0.6   # DTW fallback: distance <= 0.6 x threshold = 100 points
+
+# ---- speech: streaming KWS without the VAD gate (code/kws_stream.py, 12/20) ----
+KWS_STREAM = True        # True: phrases from the classifier output (robust in noise);
+                         # False: VAD segments -> recognize_all (speech.SpeechWorker)
+KWS_STREAM_HOP_S = 0.05  # streaming window step. 0.1 s was too coarse for a fast chant
+                         # (~0.8 s per phrase, hands ~3 Hz): the "six" plateau shrank to one
+                         # window and was dropped. 0.05 s: fast live round 35 -> 42 phrases,
+                         # all 11 templates, no new false hits on wrong words / claps (12/20)
+KWS_RUN_ON = 0.5         # a word = run of windows with p >= this ...
+KWS_RUN_MIN_N = 2        # ... at least this many windows long (0.1 s at 0.05 s steps) ...
+                         # ... whose peak is >= KWS_WORD_TH
+KWS_EDGE_OFFSET = {"six": 0.03, "seven": -0.12}  # rising edge -> word onset (s), measured
+                         # on our chant takes against the /s/ hiss onsets (0.05 s steps)
+KWS_PAIR_GAP_S = (0.05, 0.65)  # "seven" onset this long after "six" onset -> one phrase.
+                         # Max: a lone "six" gave a false "seven" 0.71-0.78 s later (its "-ks"
+                         # tail at the window edge); 0.80 -> 0.65 removed those (lone six 2/3
+                         # -> 0/3). Min: in a fast live chant the corrected "seven" onset came
+                         # only 0.07-0.15 s after "six" -> split into two non-hits; 0.15 -> 0.05
+                         # gave live1 32 -> 36 phrases, no new false hits (12/20)
+KWS_UNPAIRED_S = 1.2     # a "six" with no "seven" after this long -> non-hit event
+KWS_OTHER_MIN_S = 1e9    # "other" runs are NOT turned into events: on the w300 the silent
+                         # room (steady electrical tones) is classed "other", not "noise"
+                         # (not in the training noise) -> false "wrong words". Wrong words
+                         # still show up as "six without seven" / "seven without six".

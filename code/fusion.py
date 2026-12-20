@@ -41,14 +41,19 @@ class Fusion:
         self.t_last_speech_hit = -np.inf
         self.t_last_hint = -np.inf
         self.prev_six = -np.inf           # "six" onset of the previous recognised phrase
+        self.hit_times = []               # onsets of recognised phrases (for NONHIT_NEAR_S)
 
     def add_speech(self, ev: SpeechEvent):
         self.pending.append(ev)
+        if ev.hit:
+            self.hit_times.append(ev.t_six if np.isfinite(ev.t_six) else ev.t0)
+            self.hit_times = self.hit_times[-20:]
 
     def reset(self, t_now):
         """New round: forget pending phrases, the "six" chain and the gesture run."""
         self.pending = []
         self.prev_six = -np.inf
+        self.hit_times = []
         self.ok_since = None
         self.t_last_motion_only = t_now
         self.t_last_speech_hit = t_now
@@ -87,11 +92,23 @@ class Fusion:
         still = []
         for ev in self.pending:
             t0, t1 = self._window(ev)
+            if not ev.hit:
+                # wait to see whether a recognised phrase is close by (then it is a
+                # drop-out inside a chant, not wrong words)
+                if t_now < ev.t1 + C.NONHIT_NEAR_S:
+                    still.append(ev)
+                    continue
+                if any(abs(h - ev.t0) < C.NONHIT_NEAR_S for h in self.hit_times):
+                    continue
             if self.buf.t_latest < t1:
                 if t_now - ev.t1 < 5.0:            # wait (drop if video stalls > 5 s)
                     still.append(ev)
                 continue
             mf = self.buf.analyse(t0, t1)
+            if ev.hit:
+                t_s = ev.t_six if np.isfinite(ev.t_six) else ev.t0
+                if 0 <= t_s - self.prev_six < C.CYCLE_MIN_S:
+                    continue                                     # same phrase reported twice
             if ev.hit:
                 mf.waves, t_six = self._waves(ev)
                 self.prev_six = t_six                            # chain on every recognised phrase

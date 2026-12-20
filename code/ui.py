@@ -66,6 +66,10 @@ class UI:
                 self.marks.append((0.5 * (o.speech.t0 + o.speech.t1), "miss"))
 
     def on_speech(self, ev):
+        """6 / 7 markers only for recognised phrases: an unpaired word ("seven without
+        six") drawn as a lone 7 looked like a wrong order on the plot."""
+        if not ev.hit:
+            return
         for tt, k in ((ev.t_six, "six"), (ev.t_seven, "seven")):
             if np.isfinite(tt):
                 self.marks.append((tt, k))
@@ -167,6 +171,10 @@ class UI:
             bar(img, x + 545, y + 10, 90, 12, (db + 80) / 80, GREEN)
         if status.get("paused"):
             text(img, "PAUSED", (x + 425, yt), 0.5, YELLOW)
+        if status.get("audio_drops"):
+            text(img, f"audio drops {status['audio_drops']}", (x + 425, y - 8), 0.5, RED)
+        if status.get("rec"):
+            cv2.circle(img, (x + w - 20, y - 14), 7, RED, -1)
         keys = status.get("keys", "f full  m mode  d arms  s test")
         (tw, _), _ = cv2.getTextSize(keys, FONT, 0.45, 1)
         text(img, keys, (x + w - tw - 12, yt), 0.45, GREY)

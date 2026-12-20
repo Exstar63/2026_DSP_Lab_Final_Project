@@ -44,6 +44,54 @@ from game import Game                        # noqa: E402
 WIN = "67 Meter"
 
 
+class SessionRecorder:
+    """app --record NAME: saves what the app saw and heard in the same format as
+    tools/record_session.py (video.mp4, frames.csv, track_pose.csv, audio.wav,
+    meta.json), so a live run can be replayed exactly with --replay."""
+
+    def __init__(self, name):
+        from tracks import write_csv
+        self.write_csv = write_csv
+        self.dir = os.path.join(ROOT, "data", "sessions", f"{name}_{datetime.now():%Y%m%d_%H%M%S}")
+        os.makedirs(self.dir, exist_ok=True)
+        self.writer, self.t_start, self.ts, self.rows = None, None, [], []
+
+    def add(self, frame, t, obs):
+        if self.writer is None:
+            h, w = frame.shape[:2]
+            self.size = (w, h)
+            self.t_start = t
+            self.writer = cv2.VideoWriter(os.path.join(self.dir, "video.mp4"),
+                                          cv2.VideoWriter_fourcc(*"mp4v"), C.CAM_FPS, (w, h))
+        self.writer.write(frame)
+        self.ts.append(t - self.t_start)
+        self.rows.append(obs.row(t_offset=self.t_start))
+
+    def close(self, mic, extra):
+        import soundfile as sf
+        if self.writer is None:
+            return
+        self.writer.release()
+        np.savetxt(os.path.join(self.dir, "frames.csv"), np.array(self.ts), fmt="%.6f",
+                   header="t", comments="")
+        self.write_csv(os.path.join(self.dir, "track_pose.csv"), self.rows)
+        t_audio0, n = 0.0, 0
+        if mic is not None and mic.blocks:
+            a = np.concatenate([b[0] for b in mic.blocks])
+            t_audio0 = mic.blocks[0][1] - self.t_start
+            n = len(a)
+            sf.write(os.path.join(self.dir, "audio.wav"), a, C.AUDIO_FS, subtype="FLOAT")
+        ts = np.array(self.ts)
+        meta = dict(name=os.path.basename(self.dir), width=self.size[0], height=self.size[1],
+                    n_frames=len(ts), fps_measured=float((len(ts) - 1) / (ts[-1] - ts[0])) if len(ts) > 1 else 0.0,
+                    tracker="pose", audio_fs=C.AUDIO_FS, audio_samples=int(n), t_audio0=float(t_audio0),
+                    audio_time_source="app-median-clock", video_latency_applied=C.VIDEO_LATENCY_S,
+                    duration=float(ts[-1]) if len(ts) else 0.0, recorded_by="app", **extra)
+        with open(os.path.join(self.dir, "meta.json"), "w") as f:
+            json.dump(meta, f, indent=2)
+        print(f"recorded {self.dir}")
+
+
 # ---------------- frame sources ----------------
 class LiveSource:
     """Webcam (w300 by name). Frame time = read time - webcam delay, on perf_counter."""
@@ -141,6 +189,8 @@ def main():
     ap.add_argument("--fast", action="store_true", help="replay as fast as possible")
     ap.add_argument("--free", action="store_true", help="free play: no menu / timer, always scoring")
     ap.add_argument("--auto-start", action="store_true", help="start a round right away (testing)")
+    ap.add_argument("--record", default=None, metavar="NAME",
+                    help="save the live session (video + audio + tracking) to data/sessions/NAME_<time>/")
     ap.add_argument("--duration", type=int, default=None,
                     help="round for --auto-start: 1 = 67/4 s, 2 = 67/2 s, 3 = 67 s")
     args = ap.parse_args()
@@ -166,6 +216,7 @@ def main():
         from audio_io import AudioInput
         idx, mic_name = resolve_mic(args.mic)
         mic = AudioInput(idx, on_block=det.feed)
+        mic.keep_all = args.record is not None
         mic.start()
         print(f"mic: {mic_name}")
     elif det is not None:
@@ -178,6 +229,7 @@ def main():
     os.makedirs(log_dir, exist_ok=True)
     log = open(os.path.join(log_dir, f"{datetime.now():%Y%m%d_%H%M%S}.jsonl"), "w")
 
+    recorder = SessionRecorder(args.record) if (args.record and args.replay is None) else None
     writer = None
     if not args.headless:
         cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
@@ -194,6 +246,8 @@ def main():
                 break
             obs = tracker.process(frame, t)
             buf.add(obs)
+            if recorder is not None:
+                recorder.add(frame, t, obs)
             now = src.now()
             if t_prev is not None and t > t_prev:
                 fps = 0.9 * fps + 0.1 / (t - t_prev) if fps else 1 / (t - t_prev)
@@ -227,6 +281,10 @@ def main():
             # speech events -> fusion -> outcomes (only while a round is running)
             if det is not None:
                 for ev in det.poll():
+                    log.write(json.dumps(dict(kind="speech", t=now, t0=ev.t0, t1=ev.t1,
+                                              t_six=None if not np.isfinite(ev.t_six) else ev.t_six,
+                                              t_seven=None if not np.isfinite(ev.t_seven) else ev.t_seven,
+                                              hit=bool(ev.hit), label=getattr(ev, "label", ""))) + "\n")
                     if scoring and (game is None or game.accept_speech(ev)):
                         fusion.add_speech(ev)
                         ui.on_speech(ev)
@@ -259,6 +317,8 @@ def main():
                       speech=not fusion.motion_only, fps=fps, paused=paused)
         if mic is not None:
             status["mic_db"] = mic.level_db()
+            status["audio_drops"] = mic.overflows
+        status["rec"] = recorder is not None
         ui.draw(view, src.now(), mf, buf, scorer, status)
         if game is not None:
             game.draw(view, src.now(), view.shape[1] - UI.PANEL_W)
@@ -303,6 +363,10 @@ def main():
 
     # ---- clean up ----
     print(f"total {scorer.total_points} points, {scorer.count} x 67, best combo {scorer.best_combo}")
+    if mic is not None:
+        print(f"audio drops (input overflows): {mic.overflows}")
+    if recorder is not None:
+        recorder.close(mic, dict(mic=str(args.mic), audio_drops=mic.overflows if mic else 0))
     log.close()
     if writer is not None:
         writer.release()
