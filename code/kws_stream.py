@@ -79,9 +79,11 @@ class PhraseTracker:
                         te = tp + (C.KWS_RUN_ON - pp) / (pi - pp) * (t - tp)
                     else:
                         te = t
-                    self.run[w] = [te, t, pi, 1]
+                    self.run[w] = [te, t, pi, 1, 0]
                 else:
-                    r[1], r[2], r[3] = t, max(r[2], pi), r[3] + 1
+                    r[1], r[2], r[3], r[4] = t, max(r[2], pi), r[3] + 1, 0
+            elif r is not None and r[4] + 1 < getattr(C, "KWS_RUN_GAP_N", 1):
+                r[4] += 1                 # short dip: keep the run open (one word, not two)
             elif r is not None:           # run ended
                 n_min = C.KWS_RUN_MIN_N.get(w, 2) if isinstance(C.KWS_RUN_MIN_N, dict) else C.KWS_RUN_MIN_N
                 strong1 = r[3] == 1 and r[2] >= getattr(C, "KWS_SINGLE_P", 2.0)
@@ -89,7 +91,7 @@ class PhraseTracker:
                     off = C.KWS_EDGE_OFFSET.get(w, 0.0)
                     if w == "six" and r[0] - self.last_seven_end > C.KWS_CHAIN_S:
                         off = C.KWS_SIX_ISOLATED_OFFSET          # "six" after silence
-                    words.append((w, r[0] + off, r[1], r[2]))
+                    words.append((w, r[0] + off, r[1], r[2], r[3]))
                     if w == "seven":                     # only real words count as chant
                         self.last_seven_end = r[1]
                 self.run[w] = None
@@ -100,7 +102,7 @@ class PhraseTracker:
         """Room-noise floor: 10th percentile of the last ~10 s of 10 ms frame levels
         (frames, not 0.8 s windows: in a continuous chant every window holds speech,
         but the short gaps between words still reach the room level)."""
-        return float(np.percentile(self.levels, 10)) if len(self.levels) >= 100 else -np.inf
+        return float(np.percentile(self.levels, getattr(C, "KWS_FLOOR_PCT", 10))) if len(self.levels) >= 100 else -np.inf
 
     def _event(self, t6, t7, p, hit, label):
         from events import SpeechEvent
@@ -115,6 +117,11 @@ class PhraseTracker:
         # the noise (w300 hum, clothes): seen as lone "six" at -44..-46 dB in a silent take.
         # Only non-hit events are gated (they only show "wrong words"); pairs are robust.
         if not hit and np.isfinite(level) and level < self._floor() + C.KWS_MIN_SNR_DB:
+            return None
+        # a phrase must also stand out from the room: in a crowded hall the classifier
+        # finds "six seven" in the background chatter (12/21 demo: median 5 dB over the
+        # floor, our own phrases >= 8 dB). Those are dropped, not shown.
+        if hit and np.isfinite(level) and level < self._floor() + getattr(C, "KWS_HIT_MIN_SNR_DB", -np.inf):
             return None
         return SpeechEvent(t0=float(t0), t1=float(t1), t_six=float(t6), t_seven=float(t7),
                            dist=float(1 - p), hit=hit, level_db=level, label=label)
@@ -131,7 +138,7 @@ class PhraseTracker:
                 fr = np.asarray(x[:len(x) // 160 * 160]).reshape(-1, 160)
                 self.levels += list(10 * np.log10(np.mean(fr ** 2, axis=1) + 1e-12))
                 self.levels = self.levels[-1000:]
-        for w, t_on, t_end, pmax in self._update_runs(t, p):
+        for w, t_on, t_end, pmax, n in self._update_runs(t, p):
             if w == "six":
                 self.sixes.append((t_on, pmax))
             elif w == "seven":
@@ -146,7 +153,7 @@ class PhraseTracker:
                     self.last_pair_t7 = t_on
                     out.extend(self._ev(s[0], t_on, min(s[1], pmax), True,
                                            f"kws six {s[1]:.2f} seven {pmax:.2f}"))
-                else:
+                elif n >= 2:                  # a 1-window "seven" only counts inside a phrase
                     out.extend(self._ev(np.nan, t_on, pmax, False, "seven without six"))
             elif w == "other" and t_end - t_on >= C.KWS_OTHER_MIN_S:
                 out.extend(self._ev(t_on, np.nan, pmax, False, "other words"))
