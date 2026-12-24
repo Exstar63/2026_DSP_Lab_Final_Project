@@ -287,7 +287,7 @@ We built a real-time audio-visual detector for the ``67'' meme and turned it int
 % TODO: personal reflections (\zh{心得}) -- a short paragraph from each member, in your own words.
 \textbf{\zh{曹嵎榿}:} [to be written]
 
-\textbf{\zh{莊澤浩}:} [to be written]
+\textbf{\zh{莊澤浩}:} I worked mainly on the speech part. In class we only learned MFCC with an SVM on recorded clips, not real-time processing, so this project made me look into other models for spotting keywords. The hardest problems were room noise and the small number of templates. With limited time we could not collect recordings from many people, and the noise depended on where we tested: recognition was noticeably better at home than in the lab during the demo. MFCC and filtering were the most useful course tools, but I found that much of the speech side was really machine learning. Overall, the project matched my picture of signal processing: take in raw signals, process them, and output the information we want, such as whether the phrase was recognized, how far the hands moved, and their phase difference. My teammate gave me a lot of technical support. I asked him many questions about speech processing, and I never had to worry about whether the video part would work. With more time, I would reduce the effect of noise further, collect recordings from more people, and look for a more accurate model.
 
 \begin{thebibliography}{00}
 \bibitem{mediapipe} C. Lugaresi \textit{et al.}, ``MediaPipe: A framework for building perception pipelines,'' arXiv:1906.08172, 2019.
