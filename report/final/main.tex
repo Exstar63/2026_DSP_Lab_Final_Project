@@ -151,7 +151,7 @@ The app (OpenCV window, Fig.~\ref{fig:ui}) has a menu, a 3-2-1 countdown, rounds
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{fig_ui}
-\caption{The running app (frame from a recorded live round). Bottom: band-passed wrist heights (blue/orange) with recognised words (yellow) and counted 67s (green). Right: score, combo and live gesture features; lower right: sub-scores of the last 67.}
+\caption{The running app during the live demo (67/4\,s round, 3\,s left, combo $\times5$). Bottom: band-passed wrist heights (blue/orange) with recognised words (yellow) and counted 67s (green). Right: score, combo and live gesture features; lower right: sub-scores of the last 67.}
 \label{fig:ui}
 \end{figure}
 
@@ -284,8 +284,7 @@ We built a real-time audio-visual detector for the ``67'' meme and turned it int
 \zh{曹嵎榿}: system design, motion branch, streaming KWS, fusion, scoring, game and UI, experiments and report. \zh{莊澤浩}: first speech pipeline (VAD and keyword spotter), template recording and KWS training scripts.
 
 \section*{Reflections}
-% TODO: personal reflections (\zh{心得}) -- a short paragraph from each member, in your own words.
-\textbf{\zh{曹嵎榿}:} [to be written]
+\textbf{\zh{曹嵎榿}:} I worked mainly on the video side, the fusion and the game, and near the end also took over the speech part. The biggest lesson for me was that a clean input matters more than a clever method. Once the hand tracking was reliable, the gesture could be judged with the basic tools from this course, and it worked better than anything more complicated I had planned. I also learned to measure things instead of guessing, and recording our test sessions so we could replay them helped us improve the system step by step. The live demo was humbling: other players chanted faster than I ever had, in a noisy room, and the speech part, trained mostly on my own voice, struggled. It showed me that a system tested only by its developer is not really tested. With more time I would collect recordings from many more people and make the speech part more robust. I thank my teammate for building the first speech pipeline and the slides.
 
 \textbf{\zh{莊澤浩}:} I worked mainly on the speech part. In class we only learned MFCC with an SVM on recorded clips, not real-time processing, so this project made me look into other models for spotting keywords. The hardest problems were room noise and the small number of templates. With limited time we could not collect recordings from many people, and the noise depended on where we tested: recognition was noticeably better at home than in the lab during the demo. MFCC and filtering were the most useful course tools, but I found that much of the speech side was really machine learning. Overall, the project matched my picture of signal processing: take in raw signals, process them, and output the information we want, such as whether the phrase was recognized, how far the hands moved, and their phase difference. My teammate gave me a lot of technical support. I asked him many questions about speech processing, and I never had to worry about whether the video part would work. With more time, I would reduce the effect of noise further, collect recordings from more people, and look for a more accurate model.
 
