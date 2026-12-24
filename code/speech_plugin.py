@@ -34,7 +34,7 @@ class FeedStream:
 
 
 class SpeechDetector:
-    """The app's speech plug-in interface (build_plan.md section 10)."""
+    """The app's speech plug-in interface."""
 
     def __init__(self, fs=C.AUDIO_FS):
         import speech                         # the speech part (teammate)

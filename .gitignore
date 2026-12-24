@@ -24,7 +24,6 @@ data/leaderboard.json
 !data/templates/**/*.wav
 !data/noise/*.wav
 data/*
-results/*.pdf
 report/final/main.aux
 report/final/main.fdb_latexmk
 report/final/main.fls
@@ -41,3 +40,6 @@ report/prop/main.out
 report/prop/main.pdf
 report/prop/main.synctex.gz
 report/prop/main.xdv
+# local archive (old notes, debug images, unused models) and scratch files
+_archive/
+results/_*

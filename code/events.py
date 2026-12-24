@@ -1,4 +1,4 @@
-"""Data passed between the parts of the app (agreed interfaces, build_plan.md section 10).
+"""Data passed between the parts of the app.
 
 All times are seconds on the time.perf_counter() clock, with the webcam delay already
 removed from video times (config.VIDEO_LATENCY_S), so audio and video times compare

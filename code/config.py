@@ -1,4 +1,4 @@
-"""All tunable parameters in one place (starting values from build_plan.md section 4)."""
+"""All tunable parameters in one place."""
 
 # ---- camera ----
 CAM_PREFER = ("w300",)   # cameras matched by name part, in this order (external webcam)

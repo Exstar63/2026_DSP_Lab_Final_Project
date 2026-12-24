@@ -1,5 +1,0 @@
-== B  audio-video sync (clap take)
-  6 claps: motion peak - audio click = +45 +/- 8 ms (frame period 33.4 ms); correction used: 60 ms
-  -> results/B_sync_claps.png (+ .pdf)
-
-(make_results B: 1 s)

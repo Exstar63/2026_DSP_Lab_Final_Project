@@ -1,6 +1,6 @@
 """67 Meter — real-time app.
 
-    uv run code/app.py                        # game: menu -> 15/30/60 s round -> score + leaderboard
+    uv run code/app.py                        # game: menu -> 67/4, 67/2 or 67 s round -> score + leaderboard
     uv run code/app.py --free                 # free play: always scoring, no timer
     uv run code/app.py --motion-only          # gesture only (no speech needed)
     uv run code/app.py --replay data/sessions/<folder>          # replay a recorded take
@@ -12,7 +12,7 @@ Other keys: f fullscreen, m speech <-> motion-only, d arm lines on/off, s fake "
       event (test fusion without speech), t reload speech model/templates;
       free play only: q/Esc quit, r reset score, space pause (replay).
 
-Speech plug-in (build_plan.md section 10): code/speech_plugin.py wraps the speech part
+Speech plug-in: code/speech_plugin.py wraps the speech part
 (speech.py: SpeechWorker + Recognizer, templates in data/templates) as
     class SpeechDetector:
         def __init__(self, fs): ...
