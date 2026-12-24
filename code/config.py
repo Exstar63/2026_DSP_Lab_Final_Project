@@ -177,7 +177,10 @@ KWS_STREAM_HOP_S = 0.05  # streaming window step. 0.1 s was too coarse for a fas
                          # window and was dropped. 0.05 s: fast live round 35 -> 42 phrases,
                          # all 11 templates, no new false hits on wrong words / claps (12/20)
 KWS_RUN_ON = 0.5         # a word = run of windows with p >= this ...
-KWS_RUN_MIN_N = 2        # ... at least this many windows long (0.1 s at 0.05 s steps) ...
+KWS_RUN_MIN_N = {"six": 2, "seven": 1}  # ... at least this many windows long (0.05 s steps) ...
+                         # "seven": 1 since 12/21: other players chant so fast (~1.2 phrases/s)
+                         # that "seven" wins only one 0.8 s window; a lone 1-window "seven" is
+                         # used for pairing only, never shown as "seven without six"
                          # ... whose peak is >= KWS_WORD_TH
 KWS_EDGE_OFFSET = {"six": 0.03, "seven": -0.12}  # rising edge -> word onset (s), measured
                          # on our chant takes against the /s/ hiss onsets (0.05 s steps)
@@ -187,6 +190,10 @@ KWS_SIX_ISOLATED_OFFSET = 0.19  # a "six" after silence (no "seven" ended in the
                          # the previous "seven" fills the window and the chant offset applies
 KWS_CHAIN_S = 0.4
 KWS_MIN_SNR_DB = 6.0     # speech events must be this much louder than the room-noise floor
+KWS_HIT_MIN_SNR_DB = 6.0 # a "six seven" phrase must also be this much above the room floor (12/21:
+                         # in the crowded demo hall the classifier found phrases in the chatter while
+                         # the player only moved; those sat 2-5 dB over the floor, our own >= 8 dB).
+                         # Lower it for a quiet player, raise it in a louder room.
 KWS_PAIR_GAP_S = (0.05, 0.65)  # "seven" onset this long after "six" onset -> one phrase.
                          # Max: a lone "six" gave a false "seven" 0.71-0.78 s later (its "-ks"
                          # tail at the window edge); 0.80 -> 0.65 removed those (lone six 2/3

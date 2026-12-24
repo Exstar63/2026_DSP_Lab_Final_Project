@@ -193,7 +193,12 @@ def main():
                     help="save the live session (video + audio + tracking) to data/sessions/NAME_<time>/")
     ap.add_argument("--duration", type=int, default=None,
                     help="round for --auto-start: 1 = 67/4 s, 2 = 67/2 s, 3 = 67 s")
+    ap.add_argument("--rounds", default=None, metavar="T:N,...",
+                    help="replay: start a round (countdown) at session time T s with length N "
+                         "(1/2/3), e.g. 25.6:1,90:3 -> reproduces the rounds played live")
     args = ap.parse_args()
+    sched = sorted((float(a), int(b)) for a, b in (x.split(":") for x in args.rounds.split(","))) \
+        if args.rounds else []
 
     src = ReplaySource(args.replay, realtime=not args.fast) if args.replay else LiveSource(args.cam)
     print(f"video: {src.name}")
@@ -265,6 +270,9 @@ def main():
                 if args.auto_start and not auto_started:
                     game.start(now)
                     auto_started = True
+                while sched and now >= sched[0][0] and game.state in ("menu", "result"):
+                    game.idx = sched.pop(0)[1] - 1          # scheduled round (replay of a live game)
+                    game.start(now)
                 if game.update(now, scorer, fusion) == "round_start":
                     scorer.reset()
                     fusion.reset(now)

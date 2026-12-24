@@ -3,7 +3,8 @@ sound (for the 5-min presentation video / demo backup).
 
 Usage (from final/):
     uv run tools/render_clip.py data/sessions/<folder>                 # -> results/clip_<folder>.mp4
-    uv run tools/render_clip.py data/sessions/<folder> --game          # game screen instead of free play
+    uv run tools/render_clip.py data/sessions/<folder> --game          # game screen: the rounds are
+                                                                       # replayed when they were played live
     uv run tools/render_clip.py data/sessions/<folder> --start 5 --end 40   # cut (s)
 
 Steps: the app replays the session headless (Pose + speech + fusion + UI, written at the
@@ -19,11 +20,47 @@ sys.path.insert(0, os.path.join(ROOT, "code"))
 import config as C   # noqa: E402
 
 
+def live_rounds(folder, meta):
+    """Rounds played during a recorded session, in session time, from its app log
+    (data/app_logs/<same timestamp>.jsonl). The log uses the app clock, the session its own
+    clock: the offset is found by matching the logged "six seven" phrases with the ones the
+    speech detector finds in the recorded audio. Returns "T:N,..." for app.py --rounds
+    (T = countdown start), or None."""
+    stamp = "_".join(os.path.basename(folder.rstrip("/\\")).split("_")[-2:])
+    log = os.path.join(ROOT, "data", "app_logs", stamp + ".jsonl")
+    if not os.path.exists(log):
+        print(f"no app log {log} -> no rounds")
+        return None
+    L = [json.loads(l) for l in open(log)]
+    starts = [e for e in L if e["kind"] == "round_start"]
+    hits = np.array([e["t_six"] for e in L if e["kind"] == "speech" and e["hit"]])
+    if not starts or len(hits) == 0:
+        return None
+    import soundfile as sf
+    import kws_stream as KS
+    a, fs = sf.read(os.path.join(folder, "audio.wav"))
+    a = a if a.ndim == 1 else a.mean(axis=1)
+    rep = np.array([e.t_six for e in KS.detect_phrases(a, fs, meta["t_audio0"]) if e.hit])
+    if len(rep) == 0:
+        return None
+    d = np.array([h - rep[np.argmin(np.abs(rep - (h - off0)))]
+                  for off0 in [np.median(hits) - np.median(rep)] for h in hits])
+    off = float(np.median(d[np.abs(d - np.median(d)) < 0.3]))  # app clock - session clock
+    n_of = {round(x, 2): i + 1 for i, x in enumerate(C.GAME_DURATIONS_S)}
+    out = []
+    for e in starts:
+        t_cd = e["t"] - off - C.GAME_COUNTDOWN_S
+        n = n_of.get(round(e["duration"], 2), 2)
+        out.append(f"{max(t_cd, 0.0):.2f}:{n}")
+    print(f"live rounds (session time of the countdown : length): {','.join(out)} (clock offset {off:.2f} s)")
+    return ",".join(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--out", default=None)
-    ap.add_argument("--game", action="store_true", help="game mode (auto-starts a 67/2 s round)")
+    ap.add_argument("--game", action="store_true", help="game mode: replay the rounds played live (else a 67/2 s round at the start)")
     ap.add_argument("--start", type=float, default=None, help="cut: start time in the clip (s)")
     ap.add_argument("--end", type=float, default=None, help="cut: end time in the clip (s)")
     args = ap.parse_args()
@@ -35,7 +72,11 @@ def main():
     tmp = os.path.join(tempfile.gettempdir(), f"render_{name}.mp4")
     cmd = [sys.executable, os.path.join(ROOT, "code", "app.py"), "--replay", folder,
            "--headless", "--fast", "--out", tmp]
-    cmd += ["--auto-start", "--duration", "2"] if args.game else ["--free"]
+    if args.game:
+        rounds = live_rounds(folder, meta)
+        cmd += ["--rounds", rounds] if rounds else ["--auto-start", "--duration", "2"]
+    else:
+        cmd += ["--free"]
     print("rendering the app screen ...")
     subprocess.run(cmd, check=True)
 
